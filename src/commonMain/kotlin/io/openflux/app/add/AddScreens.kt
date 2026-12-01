@@ -53,7 +53,7 @@ fun AddKeyScreen(scan: Boolean = false) {
     val m = rememberScreenModel { AddKeyModel(container, it).also { k -> if (scan) k.fromQr() } }
     val platform = container.platform
     // The service's keys, links and words come from the build that has it (BuildExtras), while the platform lets it.
-    val service = buildExtras?.takeIf { platform.serviceInApp }
+    val service = buildExtras
     LaunchedEffect(m) {
         container.pendingKey.collect { k -> if (k != null) { container.pendingKey.value = null; m.onText(k) } }
     }
@@ -107,7 +107,7 @@ fun ShareRoot() {
     ScreenScaffold("Поделиться") {
         if (shareable.isEmpty()) {
             Text(
-                buildExtras?.takeIf { container.platform.serviceInApp }?.nothingToShare ?: "Пока нечем делиться. Поставьте свою ноду в «Серверах» или добавьте подключение через ＋.",
+                buildExtras?.nothingToShare ?: "Пока нечем делиться. Поставьте свою ноду в «Серверах» или добавьте подключение через ＋.",
                 style = AppTheme.type.body, color = AppTheme.colors.textSecondary,
             )
             return@ScreenScaffold

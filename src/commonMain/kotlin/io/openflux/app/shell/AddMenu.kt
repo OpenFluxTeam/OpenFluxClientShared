@@ -26,7 +26,7 @@ enum class AddChoice(val title: String, val icon: ImageVector) {
     Manual("Вручную", Icons.Rounded.Edit),
 }
 
-/** What "Ключ, ссылка или файл" is called where there are no keys of a service (PlatformServices.serviceInApp). */
+/** What "Ключ, ссылка или файл" is called in a build that knows no service (buildExtras is null). */
 const val LINK_ONLY_TITLE = "Ссылка или файл"
 
 @Composable

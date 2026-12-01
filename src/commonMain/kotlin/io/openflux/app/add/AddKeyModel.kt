@@ -65,7 +65,7 @@ class AddKeyModel(private val container: AppContainer, private val scope: Corout
         val t = firstLine(value)
         // The service's keys and links are read by the build that has the service (BuildExtras), and only while the
         // platform lets it: elsewhere only a profile link is read, and no request leaves.
-        val extras = buildExtras?.takeIf { container.platform.serviceInApp }
+        val extras = buildExtras
         if (extras != null) {
             extras.readKey(this, t)
             return
@@ -200,7 +200,7 @@ class AddKeyModel(private val container: AppContainer, private val scope: Corout
     }
 
     companion object {
-        /** What anything but a profile link is told where the app knows no service (PlatformServices.serviceInApp). */
+        /** What anything but a profile link is told in a build that knows no service (buildExtras is null). */
         const val NOT_A_PROFILE_LINK = "Это не ссылка на профиль openflux://"
     }
 

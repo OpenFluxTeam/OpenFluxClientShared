@@ -30,6 +30,7 @@ import io.openflux.desktop.model.AccountKind
 import io.openflux.desktop.model.ProfileSource
 import io.openflux.desktop.service.Accounts
 import io.openflux.desktop.service.ConnectionService
+import io.openflux.desktop.service.ExitSignIns
 import io.openflux.desktop.service.SettingsRepository
 import io.openflux.desktop.web.BuiltInBrowser
 import kotlinx.coroutines.CoroutineScope
@@ -68,7 +69,7 @@ class CoreConnectionService(
     private val binary: CoreBinary,
     private val accounts: Accounts,
     private val scripts: DesktopScriptRepository,
-) : ConnectionService {
+) : ConnectionService, ExitSignIns {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isWindows = System.getProperty("os.name").lowercase().contains("win")
 

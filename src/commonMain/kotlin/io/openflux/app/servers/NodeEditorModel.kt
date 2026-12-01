@@ -5,9 +5,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.openflux.app.nav.Dest
-import io.openflux.desktop.model.AccountCookies
-import io.openflux.desktop.model.AccountKind
-import io.openflux.desktop.model.DocumentKind
 import io.openflux.desktop.model.InstalledChannel
 import io.openflux.desktop.model.NodeDocuments
 import io.openflux.desktop.model.NodeWizardException
@@ -19,7 +16,6 @@ import io.openflux.desktop.model.NodeTransport
 import io.openflux.desktop.model.NodeTransports
 import io.openflux.desktop.model.ScriptSettingsCodec
 import kotlin.io.encoding.Base64
-import io.openflux.desktop.service.AccountException
 import io.openflux.desktop.service.AppContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,41 +30,38 @@ import kotlinx.coroutines.launch
  *
  * One action at a time; [busy] says what is running, [error] why the last one failed. The draft survives a
  * failure. The node's profile here is found by its key or made from the key the server gives ([adopt]).
+ *
+ * Nothing here signs in to a service or sends a sign-in to a node: that is [FullNodeEditorModel], in the builds
+ * that have the services' sign-ins. Here a document is a link the person pastes, and rooms are made by the node.
  */
 @Stable
-class NodeEditorModel(
-    private val container: AppContainer,
-    private val link: ServerLink,
+open class NodeEditorModel(
+    protected val container: AppContainer,
+    protected val link: ServerLink,
     val serverId: String,
     private val channelId: String?,
     private val scope: CoroutineScope,
     private val verifier: NodeVerifier = NodeVerifier(container),
-    private val yandexCookies: () -> String = {
-        AccountCookies.header(container.accounts.validSession(AccountKind.Yandex)?.cookies.orEmpty())
-    },
-    private val mailruCookies: () -> String = {
-        AccountCookies.header(container.accounts.validSession(AccountKind.Mailru)?.cookies.orEmpty())
-    },
 ) {
     val creating: Boolean get() = channelId == null && installedId == null
 
     private var installedId: String? = channelId
 
     var installed by mutableStateOf<InstalledChannel?>(null)
-        private set
+        protected set
     var original by mutableStateOf<NodeDraft?>(null)
         private set
     var draft by mutableStateOf(NodeDraft(name = defaultName(null)))
-        private set
+        protected set
 
-    private var busyText by mutableStateOf<String?>(null)
+    protected var busyText by mutableStateOf<String?>(null)
     /** What is running now, in one line; null when idle. */
     val busy: String? get() = verifier.stage ?: busyText
     var error by mutableStateOf<String?>(null)
-        private set
+        protected set
     /** A short note of what just worked ("Применено"). */
     var notice by mutableStateOf<String?>(null)
-        private set
+        protected set
     /** Why the new node's check failed; the node stays installed until the person decides. */
     var verifyFailed by mutableStateOf<String?>(null)
         private set
@@ -85,27 +78,24 @@ class NodeEditorModel(
     var sudoInput by mutableStateOf("")
     val needsSudo: Boolean get() = link.needsSudo(serverId)
 
-    /** The Yandex sign-in the document was made with, and that document: the sign-in goes to the node only with it. */
-    private var pendingCookies = ""
-    private var pendingCookiesDoc = ""
     private var candidate: Profile? = null
     private var job: Job? = null
 
-    /** The person's yes before a sign-in first leaves for a node; the screen shows its ask (SignInConsentDialog). */
-    val signInConsent = SignInConsent(container.settings)
+    // ---- sign-ins of the services (a full build's: FullNodeEditorModel) ----
 
-    /**
-     * True when [cookies] are a sign-in the person has not yet agreed to hand nodes: the ask is then shown,
-     * and [again] runs on a yes.
-     */
-    private fun needsConsent(cookies: String, again: () -> Unit): Boolean {
-        val kind = signInKind(cookies) ?: return false
-        if (signInConsent.given(kind)) return false
-        signInConsent.withConsent(kind, again)
-        return true
-    }
+    /** The sign-in that goes to the node along with [d]'s documents, as a Cookie header; "" when none does. */
+    protected open fun cookiesFor(d: NodeDraft): String = ""
 
-    private val host: String get() = hostOf(serverId)
+    /** True when the person has to agree first; [again] then runs on a yes. */
+    protected open fun needsConsent(cookies: String, again: () -> Unit): Boolean = false
+
+    /** [cookies] went to [channel] with its install. */
+    protected open fun signInSent(channel: String, cookies: String) = Unit
+
+    /** The node has what [cookiesFor] gave. */
+    protected open fun signInDone() = Unit
+
+    protected val host: String get() = hostOf(serverId)
     /** The server's address, for the node's "address:port". */
     val serverHost: String get() = host
 
@@ -167,58 +157,13 @@ class NodeEditorModel(
             val ready = withRooms(d)
             val transports = withPackages(ready.toTransports())
             val now = link.call(serverId) { setTransports(id, transports, sudo(), cookiesFor(ready), ready.mode) }
-            pendingCookies = ""
+            signInDone()
             installed = now
             refreshProfile(now, ready.name)
             val fresh = NodeDraft.of(now, ready.name)
             original = fresh
             draft = fresh
             notice = "Применено"
-        }
-    }
-
-    /** Gives the node the Yandex sign-in saved in the app (Settings → Сервисы), for its Yandex document. */
-    fun pushYandexSignIn() {
-        val info = installed ?: return
-        val cookies = yandexCookies()
-        if (!NodeDocuments.signedIn(cookies)) { error = "Сначала войдите в Яндекс: Настройки → Сервисы"; return }
-        if (info.transportTypes.none { it == TransportType.VYANDEX || it == TransportType.YANDEX }) {
-            error = "У ноды нет транспорта Яндекса"
-            return
-        }
-        if (needsConsent(cookies, ::pushYandexSignIn)) return
-        run("Передаю вход в Яндекс ноде…") {
-            installed = pushSignIn(info, cookies)
-            recordNodeSignIn(container, serverId, info.id, AccountKind.Yandex)
-            notice = "Вход в Яндекс передан ноде"
-        }
-    }
-
-    /**
-     * The sign-in to the node's document of its service, merged on the node without a restart (the channel's
-     * other document keeps its sign-in). A wizard without pushSignIn (an older core here) sends it the old way.
-     */
-    private suspend fun pushSignIn(info: InstalledChannel, cookies: String): InstalledChannel = try {
-        link.call(serverId) { pushSignIn(info.id, info.transports, sudo(), cookies) }
-    } catch (e: NodeWizardException) {
-        if (e.message?.contains("не поддерживается") != true) throw e
-        link.call(serverId) { setTransports(info.id, info.transports, sudo(), cookies, null) }
-    }
-
-    /** Gives the node the Mail.ru sign-in saved in the app (Settings → Сервисы): Mail.ru opens its document only for a signed-in user. */
-    fun pushMailruSignIn() {
-        val info = installed ?: return
-        val cookies = mailruCookies()
-        if (!NodeDocuments.signedInMailru(cookies)) { error = "Сначала войдите в Mail.ru: Настройки → Сервисы"; return }
-        if (info.transportTypes.none { it == TransportType.MAILRU }) {
-            error = "У ноды нет транспорта Mail.ru"
-            return
-        }
-        if (needsConsent(cookies, ::pushMailruSignIn)) return
-        run("Передаю вход в Mail.ru ноде…") {
-            installed = pushSignIn(info, cookies)
-            recordNodeSignIn(container, serverId, info.id, AccountKind.Mailru)
-            notice = "Вход в Mail.ru передан ноде"
         }
     }
 
@@ -266,8 +211,8 @@ class NodeEditorModel(
             busyText = "Устанавливаю ноду: ядро, настройки, запуск…"
             val signIn = cookiesFor(ready)
             link.call(serverId) { apply(ch, transports, plan.port, ready.autoUpdate, sudo(), signIn, ready.mode) }
-            signInKind(signIn)?.let { recordNodeSignIn(container, serverId, ch.id, it) }
-            pendingCookies = ""
+            signInSent(ch.id, signIn)
+            signInDone()
             installedId = ch.id
             val name = ready.name.trim().ifEmpty { defaultName(ch.id) }
             val text = link.call(serverId) { shareLink(name, ch.key, host, plan.port, transports) }
@@ -318,21 +263,10 @@ class NodeEditorModel(
 
     // ---- documents ----
 
-    /** Makes the node's Yandex document in the built-in browser (signing in to Yandex there) and checks it. */
-    fun createYandexDocument() = run("Открываю Яндекс во встроенном браузере…") {
-        val doc = container.nodeWizard.createDocument(NodeDocuments.fileName(draft.name, host, container.platform.now())) { busyText = it }
-        if (NodeDocuments.signedIn(doc.cookieHeader)) {
-            pendingCookies = doc.cookieHeader
-            pendingCookiesDoc = NodeDocuments.clean(doc.url) ?: doc.url
-        }
-        draft = draft.copy(yandexDoc = doc.url, volga = draft.volga || !draft.yandexDocs)
-        checkDocumentNow(doc.url)
-    }
-
     /** Checks a pasted Yandex document the way the node will open it. */
     fun checkDocument() = run("Проверяю документ…") { checkDocumentNow(draft.yandexDoc) }
 
-    private suspend fun checkDocumentNow(url: String) {
+    protected suspend fun checkDocumentNow(url: String) {
         val clean = NodeDocuments.clean(url) ?: throw NodeWizardException("Нужна ссылка на документ Яндекса вида https://docs.yandex.ru/edit/d/…")
         draft = draft.copy(yandexDoc = clean)
         documentWarning = try {
@@ -342,22 +276,6 @@ class NodeEditorModel(
             if (!e.captcha) throw e
             "Яндекс попросил проверку у этого устройства: документ проверит сама нода"
         }
-    }
-
-    fun createMailruDocument() = run("Создаю документ в Облаке Mail.ru…") {
-        val url = accountDocument { container.accounts.createDocument(AccountKind.Mailru, it) } ?: return@run
-        draft = draft.copy(mailru = true, mailruLink = url)
-    }
-
-    fun createBoard() = run("Создаю доску в Яндексе…") {
-        val url = accountDocument { container.accounts.createDocument(DocumentKind.YandexBoard, it) } ?: return@run
-        draft = draft.copy(board = true, boardLink = url)
-    }
-
-    /** The node's Telemost conference: the Telemost page opens in the built-in browser and the person makes it there. */
-    fun createTelemost() = run("Открываю Телемост во встроенном браузере…") {
-        val url = accountDocument { container.accounts.createDocument(DocumentKind.TelemostConference, it) } ?: return@run
-        draft = draft.copy(telemost = true, telemostLink = url)
     }
 
     /** New Avito Code rooms now (made by the server, as on applying), so their code can be seen, copied or kept. */
@@ -372,15 +290,9 @@ class NodeEditorModel(
         draft = draft.copy(cups = true, cupsRooms = rooms)
     }
 
-    private suspend fun accountDocument(make: suspend (String) -> String): String? = try {
-        make(NodeDocuments.fileName(draft.name, host, container.platform.now()))
-    } catch (e: AccountException) {
-        if (e.cancelled) null else throw NodeWizardException(e.message ?: "Не получилось создать документ")
-    }
-
     // ---- helpers ----
 
-    private fun sudo(): String {
+    protected fun sudo(): String {
         if (sudoInput.isNotEmpty()) link.setSudo(serverId, sudoInput)
         val s = link.sudo(serverId)
         if (needsSudo && s.isEmpty()) throw NodeWizardException("Введите пароль sudo", sudo = true)
@@ -438,23 +350,6 @@ class NodeEditorModel(
         return copy(session = true, extras = this.extras.filterNot { it.type == TransportType.SCRIPT } + extras)
     }
 
-    /**
-     * The sign-in goes along with a Yandex document (only the one it made) or, failing that, with a Mail.ru
-     * document: the app's saved Mail.ru account, since Mail.ru no longer opens a public document anonymously.
-     */
-    private fun cookiesFor(d: NodeDraft): String {
-        if (d.needsYandexDoc && pendingCookiesDoc.isNotEmpty() && d.yandexDoc == pendingCookiesDoc) return pendingCookies
-        return if (d.mailru && d.mailruLink.isNotBlank()) mailruCookies().takeIf(NodeDocuments::signedInMailru).orEmpty() else ""
-    }
-
-    /** Whose sign-in a Cookie header is, as the core routes it: Session_id is Yandex's, Mpop Mail.ru's. */
-    private fun signInKind(cookies: String): AccountKind? = when {
-        cookies.isEmpty() -> null
-        NodeDocuments.signedIn(cookies) -> AccountKind.Yandex
-        NodeDocuments.signedInMailru(cookies) -> AccountKind.Mailru
-        else -> null
-    }
-
     private fun renameHere(name: String) {
         val p = localProfile ?: return
         if (name.isNotBlank() && p.name != name.trim()) container.profiles.upsert(p.copy(name = name.trim()))
@@ -479,7 +374,7 @@ class NodeEditorModel(
     private fun hostOf(id: String): String =
         container.settings.settings.value.knownServers.firstOrNull { serverIdOf(it) == id }?.host ?: id.substringBefore(':')
 
-    private fun run(message: String, block: suspend () -> Unit) {
+    protected fun run(message: String, block: suspend () -> Unit) {
         if (job?.isActive == true) return
         busyText = message
         error = null

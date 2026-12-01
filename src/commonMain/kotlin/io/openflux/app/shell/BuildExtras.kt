@@ -2,6 +2,29 @@ package io.openflux.app.shell
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import io.openflux.app.home.FullAccountBanner
+import io.openflux.app.home.FullPushSignInRows
+import io.openflux.app.home.HomeModel
+import io.openflux.app.home.fullAccountAlert
+import io.openflux.app.profiles.FullMakeDocumentAction
+import io.openflux.app.profiles.ProfileEditorModel
+import io.openflux.app.servers.FullNodeDocumentAction
+import io.openflux.app.servers.FullNodeEditorModel
+import io.openflux.app.servers.FullNodeMailru
+import io.openflux.app.servers.FullNodeSignInConsent
+import io.openflux.app.servers.FullNodeSignInMenu
+import io.openflux.app.servers.NodeDraft
+import io.openflux.app.servers.NodeEditorModel
+import io.openflux.app.servers.ServerLink
+import io.openflux.app.servers.nodeSignInKeeper
+import io.openflux.app.settings.FullServicesPage
+import io.openflux.desktop.model.ConnectionState
+import io.openflux.desktop.model.InstalledChannel
+import io.openflux.desktop.model.TransportType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.navigation3.runtime.NavEntry
 import io.openflux.app.account.AccountScreen
 import io.openflux.app.account.SignInScreen
@@ -44,8 +67,8 @@ import io.openflux.desktop.service.AppContainer
  * The rest of the interface reaches all of it only through [buildExtras]. Where that is null (iOS) nothing refers
  * to this code, so the compiler leaves it and its texts out of the binary: an App Store app must not carry a paid
  * service's screens, a way to load code or a hidden mode, even unreachable (App Store 3.1.1, 2.5.2, 5.6).
- * PlatformServices' `*InApp` flags stay the switch at run time, and what tests turn. The services behind these
- * screens come the same way: io.openflux.desktop.service.ServiceExtras.
+ * There is no switch at run time: a build either has these or does not. The services behind these screens come
+ * the same way: io.openflux.desktop.service.ServiceExtras.
  */
 interface BuildExtras {
     // The shell.
@@ -126,6 +149,45 @@ interface BuildExtras {
     @Composable fun AboutReleaseRow()
 
     @Composable fun AboutControls()
+
+    // The services whose documents carry the tunnel (Яндекс, Mail.ru): signing in to them in the built-in browser,
+    // keeping the session, making documents with it and handing it to the person's own nodes. The App Store build
+    // does none of it: it opens a document as anyone with its link does and never holds a session of a service.
+
+    /** The built-in browser's pages over the app: a service's check, its sign-in, a JS transport's settings. */
+    @Composable fun BrowserOverlays()
+
+    /** While the app runs, nodes that got a sign-in from it get it again when it changes or they say it expired. */
+    @Composable fun KeepNodeSignIns(container: AppContainer, link: ServerLink)
+
+    /** Home: the service of [profile] whose saved sign-in stopped working. */
+    @Composable fun accountAlert(m: HomeModel, profile: Profile): HomeBanner?
+
+    @Composable fun AccountBanner(b: HomeBanner.Account)
+
+    /** Home's «Сведения»: handing the connected node a saved sign-in. */
+    @Composable fun PushSignInRows(m: HomeModel, p: Profile, state: ConnectionState)
+
+    /** Settings → Сервисы. */
+    @Composable fun ServicesPage()
+
+    /** The profile editor: making the document a transport of [type] needs, with the service's account. */
+    @Composable fun MakeDocumentAction(m: ProfileEditorModel, index: Int, type: TransportType)
+
+    /** The node editor that makes documents and hands sign-ins. */
+    fun nodeEditor(container: AppContainer, link: ServerLink, serverId: String, channelId: String?, scope: CoroutineScope): NodeEditorModel
+
+    @Composable fun NodeSignInMenu(m: NodeEditorModel, info: InstalledChannel, close: () -> Unit)
+
+    /** "Создать …" under the link of a node's document transport of [type]. */
+    @Composable fun NodeDocumentAction(m: NodeEditorModel, type: TransportType, editable: Boolean)
+
+    @Composable fun NodeMailru(m: NodeEditorModel, d: NodeDraft, editable: Boolean)
+
+    @Composable fun NodeSignInConsent(m: NodeEditorModel)
+
+    /** "Поделиться" where the system has no share sheet (the desktop): the common messengers and mail. */
+    @Composable fun MessengerShare(link: String)
 }
 
 /** The full build's extras; null in a build without them. */
@@ -184,4 +246,35 @@ object FullBuildExtras : BuildExtras {
     @Composable override fun AboutVersionRow() = FullAboutVersionRow()
     @Composable override fun AboutReleaseRow() = FullAboutReleaseRow()
     @Composable override fun AboutControls() = FullAboutControls()
+
+    @Composable
+    override fun BrowserOverlays() {
+        CaptchaOverlay()
+        SignInOverlay()
+        ScriptSettingsOverlay()
+    }
+
+    @Composable
+    override fun KeepNodeSignIns(container: AppContainer, link: ServerLink) {
+        val keeper = remember(link) { nodeSignInKeeper(container, link) }
+        LaunchedEffect(keeper) {
+            // Off the frame clock: its waits are real minutes, also under a UI test.
+            withContext(Dispatchers.Default) { keeper.run(container.accounts.sessions) }
+        }
+    }
+
+    @Composable override fun accountAlert(m: HomeModel, profile: Profile): HomeBanner? = fullAccountAlert(m, profile)
+    @Composable override fun AccountBanner(b: HomeBanner.Account) = FullAccountBanner(b)
+    @Composable override fun PushSignInRows(m: HomeModel, p: Profile, state: ConnectionState) = FullPushSignInRows(m, p, state)
+    @Composable override fun ServicesPage() = FullServicesPage()
+    @Composable override fun MakeDocumentAction(m: ProfileEditorModel, index: Int, type: TransportType) = FullMakeDocumentAction(m, index, type)
+
+    override fun nodeEditor(container: AppContainer, link: ServerLink, serverId: String, channelId: String?, scope: CoroutineScope): NodeEditorModel =
+        FullNodeEditorModel(container, link, serverId, channelId, scope)
+
+    @Composable override fun NodeSignInMenu(m: NodeEditorModel, info: InstalledChannel, close: () -> Unit) = FullNodeSignInMenu(m, info, close)
+    @Composable override fun NodeDocumentAction(m: NodeEditorModel, type: TransportType, editable: Boolean) = FullNodeDocumentAction(m, type, editable)
+    @Composable override fun NodeMailru(m: NodeEditorModel, d: NodeDraft, editable: Boolean) = FullNodeMailru(m, d, editable)
+    @Composable override fun NodeSignInConsent(m: NodeEditorModel) = FullNodeSignInConsent(m)
+    @Composable override fun MessengerShare(link: String) = io.openflux.app.components.FullMessengerShare(link)
 }

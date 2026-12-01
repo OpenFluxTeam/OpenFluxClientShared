@@ -58,11 +58,6 @@ private fun Submit(busy: String?, label: String, onClick: () -> Unit) {
 fun AccountScreen() {
     val container = LocalAppContainer.current
     val navigator = LocalNavigator.current
-    // No account screen where the app does not know the service (PlatformServices.serviceInApp), whatever opened it.
-    if (!container.platform.serviceInApp) {
-        LaunchedEffect(Unit) { navigator.back() }
-        return
-    }
     val toaster = LocalToaster.current
     val m = rememberScreenModel { SubscriptionModel(container, it) }
     val buy = rememberScreenModel { PurchaseModel(container, it) }
@@ -79,15 +74,15 @@ fun AccountScreen() {
     LaunchedEffect(m.notice) { m.notice?.let { toaster.show(it); m.clearNotice() } }
     LaunchedEffect(buy.notice) { buy.notice?.let { toaster.show(it); buy.clearNotice() } }
     val platform = container.platform
-    ScreenScaffold(if (platform.purchasesInApp) "Подписка" else if (platform.accountSignInInApp) "Аккаунт OpenFlux" else "Подключения OpenFlux", onBack = { navigator.back() }, actions = { TextAction("Обновить", m::refreshAll, enabled = m.busy == null) }) {
+    ScreenScaffold("Подписка", onBack = { navigator.back() }, actions = { TextAction("Обновить", m::refreshAll, enabled = m.busy == null) }) {
         OpenFluxAccountContent(
             summary = accountSummary(bot, platform.now(), platform.utcOffsetSeconds),
             bot = bot,
             busy = m.busy,
             error = m.error,
             offsetSeconds = platform.utcOffsetSeconds,
-            purchases = platform.purchasesInApp,
-            signIn = platform.accountSignInInApp,
+            purchases = true,
+            signIn = true,
             actions = AccountActions(
                 onSignIn = { navigator.open(Dest.Auth) },
                 onBuy = buy::open,
@@ -131,7 +126,7 @@ fun AccountScreen() {
             AccountConnectionContent(
                 shown,
                 // Where buying is the store's alone, the bot (where a place is resumed or bought) is not named.
-                viaTelegram = bot.session?.viaTelegram == true && platform.purchasesInApp,
+                viaTelegram = bot.session?.viaTelegram == true,
                 connected = shown.profileId == connectedProfileId,
                 platform = platform,
                 onConnect = {
@@ -319,7 +314,7 @@ private fun KeySubscription(m: SubscriptionModel) {
     }
     if (preparing) ProgressLine("Готовим вашу локацию: обычно это минута-две")
     s.lastError?.let { Banner("Не удалось обновить: $it", Tone.Warning) }
-    s.pendingOrder?.takeIf { platform.purchasesInApp }?.let { p ->
+    s.pendingOrder?.let { p ->
         Banner(
             "Ждём оплату заказа ${p.orderId}",
             Tone.Info,
@@ -333,7 +328,6 @@ private fun KeySubscription(m: SubscriptionModel) {
         Banner(s.announce, Tone.Info, action = "Закрыть", onAction = container.subscription::dismissAnnounce)
     }
     when {
-        !platform.purchasesInApp -> Unit
         s.kind == SubscriptionKind.Account && account?.trialAvailable == true && !s.active ->
             PrimaryButton("Начать пробный период", m::startTrial, Modifier.fillMaxWidth(), enabled = m.busy == null)
         s.kind == SubscriptionKind.Account -> PrimaryButton(if (look.attention) "Продлить" else "Продлить заранее", m::openPlans, Modifier.fillMaxWidth(), enabled = m.busy == null)

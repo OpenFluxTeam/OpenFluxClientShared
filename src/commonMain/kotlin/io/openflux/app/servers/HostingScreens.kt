@@ -1,5 +1,6 @@
 package io.openflux.app.servers
 
+import io.openflux.app.profiles.inThisBuild
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -108,7 +109,9 @@ fun NewHostingScreen() {
         }
         Section("Транспорт") {
             Column(Modifier.fillMaxWidth().padding(AppTheme.spacing.l), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.m)) {
-                Segmented(PhpHosts.carriers, m.carrier, { m.carrier = it }, label = { it.title })
+                // A build without the services' sign-ins has one carrier for a hosting node: no choice to show.
+                val carriers = PhpHosts.carriers.filter { it.inThisBuild }
+                if (carriers.size > 1) Segmented(carriers, m.carrier, { m.carrier = it }, label = { it.title })
                 if (m.carrier == TransportType.MAILRU) Field(m.mailru, { m.mailru = it }, "Публичная ссылка Mail.ru", mono = true)
             }
         }

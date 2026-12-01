@@ -79,8 +79,6 @@ import io.openflux.app.components.Tone
 import io.openflux.app.components.ValueRow
 import io.openflux.app.nav.Dest
 import io.openflux.app.profiles.ProfileActions
-import io.openflux.app.servers.SignInConsent
-import io.openflux.app.servers.SignInConsentDialog
 import io.openflux.app.servers.isOwnNode
 import io.openflux.app.servers.serverIdOf
 import io.openflux.app.servers.title
@@ -167,7 +165,7 @@ fun HomeRoot() {
 private fun StartPanel() {
     val navigator = LocalNavigator.current
     // The OpenFlux service's word comes first where the build has the service (BuildExtras) and the platform lets it.
-    val service = buildExtras?.takeIf { LocalAppContainer.current.platform.serviceInApp }
+    val service = buildExtras
     if (service != null && service.StartNotice()) return
     Text("Приступим", style = AppTheme.type.screenTitle, color = AppTheme.colors.text)
     Text("Все способы — под кнопкой ＋", style = AppTheme.type.body, color = AppTheme.colors.textSecondary)
@@ -185,7 +183,7 @@ private fun Main(m: HomeModel, chosen: Profile?, state: ConnectionState, onPick:
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val settings by container.settings.settings.collectAsState()
-    val status by container.accounts.status.collectAsState()
+    val accountAlert = chosen?.let { buildExtras?.accountAlert(m, it) }
     val subscription = buildExtras?.subscriptionState()
     val platform = container.platform
     val exitMode = settings.mode == ConnectionMode.Exit && state.isActive
@@ -229,23 +227,19 @@ private fun Main(m: HomeModel, chosen: Profile?, state: ConnectionState, onPick:
             }
         }
     }
-    when (val b = m.banner(state, settings, chosen, status, subscription, now)) {
+    when (val b = m.banner(state, settings, accountAlert, subscription, now)) {
         is HomeBanner.Failed -> Banner(b.message, Tone.Danger, action = "Повторить", onAction = m::toggle, secondAction = "Журнал", onSecondAction = { navigator.open(Dest.Logs) })
         HomeBanner.NeedsAdmin -> Banner(
             "Для «Весь трафик» нужны права администратора", Tone.Warning, action = "Перезапустить",
             onAction = { if (!platform.restartElevated()) toaster.show("Не удалось перезапустить: разрешите запуск в окне Windows") },
         )
-        is HomeBanner.Account -> Banner(
-            if (b.needsCheck) "${b.kind.label} просит пройти проверку" else "Вход в ${b.kind.label} истёк", Tone.Warning,
-            action = "Войти заново",
-            onAction = { scope.launch { runCatching { container.accounts.signIn(b.kind) }.onFailure { toaster.show(it.message ?: "Вход не выполнен") } } },
-        )
+        is HomeBanner.Account -> buildExtras?.AccountBanner(b)
         is HomeBanner.Subscription -> buildExtras?.SubscriptionBanner(b)
         HomeBanner.ThisDevice -> Banner("Это устройство работает как нода", Tone.Info, action = "Открыть", onAction = { navigator.open(Dest.ThisDevice) })
         null -> Unit
     }
     // A connection from the bot that the bot no longer serves: the way to a new one.
-    if (chosen != null) buildExtras?.takeIf { platform.serviceInApp }?.GoneLinkBanner(chosen)
+    if (chosen != null) buildExtras?.GoneLinkBanner(chosen)
     if (chosen != null && !exitMode) Details(m, chosen, state)
 }
 
@@ -301,8 +295,6 @@ private fun Details(m: HomeModel, p: Profile, state: ConnectionState) {
     val socks by container.connection.socksAddress.collectAsState()
     val address by container.connection.exitAddress.collectAsState()
     val android = container.platform.kind.isPhone
-    val consent = remember(container) { SignInConsent(container.settings) }
-    SignInConsentDialog(consent)
     fun copy(what: String, text: String) { container.platform.setClipboardText(text); toaster.show("$what скопирован") }
     Section(null) {
         Collapsible("Сведения") {
@@ -332,17 +324,7 @@ private fun Details(m: HomeModel, p: Profile, state: ConnectionState) {
             }
             if (on) ValueRow("За сессию", Fmt.bytes(traffic.totalDown + traffic.totalUp))
             if (on && !traffic.live) ValueRow("Статистика", "ядро не сообщает")
-            for (kind in m.pushable(p, state)) {
-                RowItem("Передать вход в ${kind.label} ноде", onClick = {
-                    consent.withConsent(kind) {
-                        scope.launch {
-                            runCatching { container.connection.pushAccountToExit(kind) }
-                                .onSuccess { toaster.show("Вход в ${kind.label} передан ноде") }
-                                .onFailure { toaster.show(it.message ?: "Не удалось передать вход") }
-                        }
-                    }
-                })
-            }
+            buildExtras?.PushSignInRows(m, p, state)
         }
     }
 }

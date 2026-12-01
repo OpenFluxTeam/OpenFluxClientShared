@@ -109,13 +109,22 @@ class HomeModel(private val container: AppContainer) {
         status: Map<AccountKind, AuthStatus>,
         subscription: SubscriptionState?,
         nowMillis: Long,
+    ): HomeBanner? = banner(state, settings, profile?.let { accountAlert(it, status) }, subscription, nowMillis)
+
+    /** [account]: the alert of a service's sign-in, where the build has sign-ins (BuildExtras.accountAlert). */
+    fun banner(
+        state: ConnectionState,
+        settings: AppSettings,
+        account: HomeBanner?,
+        subscription: SubscriptionState?,
+        nowMillis: Long,
     ): HomeBanner? {
         val platform = container.platform
         if (state is ConnectionState.Failed) return HomeBanner.Failed(state.message)
         if (settings.mode != ConnectionMode.Exit && settings.fullTunnel && platform.fullTunnelSupported && !platform.elevated && platform.fullTunnelPrompt == null) {
             return HomeBanner.NeedsAdmin
         }
-        profile?.let { p -> accountAlert(p, status)?.let { return it } }
+        account?.let { return it }
         subscription?.let { buildExtras?.subscriptionLook(it, nowMillis, platform.utcOffsetSeconds) }?.takeIf { it.attention }?.let { return HomeBanner.Subscription(it) }
         if (state.isActive && settings.mode == ConnectionMode.Exit) return HomeBanner.ThisDevice
         return null

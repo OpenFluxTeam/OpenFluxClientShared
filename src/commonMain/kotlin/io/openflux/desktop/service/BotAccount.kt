@@ -528,12 +528,7 @@ class BotAccountManager(
      * Telegram account gets them; an account by email has no bot and is never sent there.
      */
     /** [note] as this platform may say it: without the way to buy or the bot where buying is the store's alone. */
-    private fun said(note: String): String = if (platform.purchasesInApp) note else when (note) {
-        PAUSED_NOTE, PAUSED_NOTE_EMAIL -> PAUSED_NOTE_PLAIN
-        NO_SUBSCRIPTION -> NO_SUBSCRIPTION_PLAIN
-        NO_FREE_SLOT, NO_FREE_SLOT_TG -> NO_FREE_SLOT_PLAIN
-        else -> note
-    }
+    private fun said(note: String): String = note
 
     private fun refusalNote(s: BotState, e: BotException): String {
         if (s.subscription?.isActive == false) return NO_SUBSCRIPTION

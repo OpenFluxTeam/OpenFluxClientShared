@@ -64,7 +64,6 @@ import io.openflux.app.shell.LocalNavigator
 import io.openflux.app.shell.rememberScreenModel
 import io.openflux.app.theme.AppTheme
 import io.openflux.desktop.model.Codec
-import io.openflux.desktop.model.DocumentKind
 import io.openflux.desktop.model.ExtraTransport
 import io.openflux.desktop.model.NetworkKind
 import io.openflux.desktop.model.NodeTransports
@@ -82,14 +81,6 @@ import io.openflux.desktop.service.isPhone
 import io.openflux.app.platform.LocalShortcuts
 import io.openflux.app.platform.LocalTouchUi
 import io.openflux.app.platform.PlatformBackHandler
-
-/** "в Яндексе", "в Облаке Mail.ru": where a document is made. */
-val io.openflux.desktop.model.AccountKind.where: String
-    get() = when (this) {
-        io.openflux.desktop.model.AccountKind.Yandex -> "Яндексе"
-        io.openflux.desktop.model.AccountKind.Mailru -> "Облаке Mail.ru"
-        else -> label
-    }
 
 /** What carries the traffic, in one line under a transport's name. */
 fun TransportType.blurb(): String = when (this) {
@@ -110,10 +101,18 @@ fun TransportType.blurb(): String = when (this) {
  * Session, and only the ones that work alone in a classic profile (Direct needs a Session).
  */
 fun transportChoices(stream: Boolean, session: Boolean): List<TransportType> = when {
-    stream -> PhpHosts.carriers
-    session -> TransportType.entries.filter { it != TransportType.SCRIPT }
-    else -> TransportType.entries.filter { !it.sessionOnly }
+    stream -> PhpHosts.carriers.filter { it.inThisBuild }
+    session -> TransportType.entries.filter { it != TransportType.SCRIPT && it.inThisBuild }
+    else -> TransportType.entries.filter { !it.sessionOnly && it.inThisBuild }
 }
+
+/**
+ * Whether this build can run the transport. A build without the services' sign-ins (io.openflux.app.shell.BuildExtras:
+ * the App Store one) has none that works only as a signed-in user (Mail.ru, MAX) and no JS ones: it does not offer
+ * them, and says so where a profile from elsewhere carries one.
+ */
+val TransportType.inThisBuild: Boolean
+    get() = buildExtras != null || (this != TransportType.SCRIPT && this != TransportType.MAILRU && this != TransportType.ONEME)
 
 /** A profile (spec 6.2): what it is made of, and what can be done with it. */
 @Composable
@@ -310,12 +309,13 @@ private fun TransportBlock(m: ProfileEditorModel, index: Int) {
             onClick = { pick = true },
         )
         Column(Modifier.fillMaxWidth().padding(AppTheme.spacing.l), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
-            if (c.type == TransportType.SCRIPT && !settings.experimental) {
+            if (!c.type.inThisBuild) {
                 Text(
-                    buildExtras?.takeIf { LocalAppContainer.current.platform.scriptsInApp }?.experimentalOffNote
-                        ?: "JS-транспорты на этом устройстве не поддерживаются: с этим транспортом профиль не подключится.",
+                    "Этот транспорт в приложении для iOS не поддерживается: профиль подключится через остальные.",
                     style = AppTheme.type.bodySmall, color = AppTheme.colors.warning,
                 )
+            } else if (c.type == TransportType.SCRIPT && !settings.experimental) {
+                buildExtras?.experimentalOffNote?.let { Text(it, style = AppTheme.type.bodySmall, color = AppTheme.colors.warning) }
             }
             val param = script?.primaryParam
             val noField = c.type == TransportType.SCRIPT && script != null && param == null
@@ -356,9 +356,7 @@ private fun TransportBlock(m: ProfileEditorModel, index: Int) {
             if (c.type == TransportType.ONEME) Field(c.uid, { v -> m.editTransport(index) { it.copy(uid = v.trim()) } }, "ID пользователя MAX", placeholder = "Число из адреса звонка")
             if (m.busyIndex == index) ProgressLine("Создаю…")
             else {
-                DocumentKind.of(c.type)?.let { kind ->
-                    TextAction("Создать ${kind.label} в ${kind.account.where}", { m.makeDocument(index) })
-                }
+                buildExtras?.MakeDocumentAction(m, index, c.type)
                 if (c.type == TransportType.CUPSONLINE && !d.stream) TextAction("Сгенерировать комнаты", { m.makeRooms(index) })
             }
             if (m.error != null && m.busyIndex == null) Text(m.error!!, style = AppTheme.type.bodySmall, color = AppTheme.colors.danger)

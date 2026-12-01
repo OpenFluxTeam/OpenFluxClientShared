@@ -1,5 +1,6 @@
 package io.openflux.app.components
 
+import io.openflux.app.shell.buildExtras
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -27,14 +28,23 @@ fun ShareLinkActions(link: String, modifier: Modifier = Modifier) {
             PrimaryButton("Поделиться ссылкой", { if (!platform.shareText(link)) copy() }, Modifier.fillMaxWidth(), leading = Icons.Rounded.Share)
             SecondaryButton("Копировать ссылку", copy, Modifier.fillMaxWidth())
         } else {
-            val q = percentEncode(link)
             PrimaryButton("Копировать ссылку", copy, Modifier.fillMaxWidth())
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.s), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
-                SecondaryButton("Telegram", { platform.openUrl("https://t.me/share/url?url=$q") })
-                SecondaryButton("WhatsApp", { platform.openUrl("https://wa.me/?text=$q") })
-                SecondaryButton("Почта", { platform.openUrl("mailto:?subject=OpenFlux&body=$q") })
-            }
+            // Where there is no system share sheet (the desktop): the common messengers and mail, a full build's.
+            buildExtras?.MessengerShare(link)
         }
+    }
+}
+
+/** The link handed to a messenger or to mail, where the system has no share sheet. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FullMessengerShare(link: String) {
+    val platform = LocalAppContainer.current.platform
+    val q = percentEncode(link)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.s), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
+        SecondaryButton("Telegram", { platform.openUrl("https://t.me/share/url?url=$q") })
+        SecondaryButton("WhatsApp", { platform.openUrl("https://wa.me/?text=$q") })
+        SecondaryButton("Почта", { platform.openUrl("mailto:?subject=OpenFlux&body=$q") })
     }
 }
 

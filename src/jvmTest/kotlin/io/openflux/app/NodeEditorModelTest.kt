@@ -1,6 +1,7 @@
 package io.openflux.app
 
 import io.openflux.app.nav.Dest
+import io.openflux.app.servers.FullNodeEditorModel
 import io.openflux.app.servers.NodeEditorModel
 import io.openflux.app.servers.NodeVerifier
 import io.openflux.app.servers.ServerLink
@@ -60,9 +61,9 @@ class NodeEditorModelTest {
     private var yandexCookies = ""
     private var mailruCookies = ""
 
-    private suspend fun TestScope.editor(channel: String? = null): NodeEditorModel {
+    private suspend fun TestScope.editor(channel: String? = null): FullNodeEditorModel {
         link.connect(SshTarget("a.example", 22, "root", password = "pw", hostKey = "SHA256:a.example"))
-        return NodeEditorModel(c, link, id, channel, this, NodeVerifier(c, now = { testScheduler.currentTime }), yandexCookies = { yandexCookies }, mailruCookies = { mailruCookies })
+        return FullNodeEditorModel(c, link, id, channel, this, NodeVerifier(c, now = { testScheduler.currentTime }), yandexCookies = { yandexCookies }, mailruCookies = { mailruCookies })
     }
 
     private fun installedNode(): InstalledChannel {

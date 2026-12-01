@@ -31,7 +31,7 @@ internal fun ServiceStartNotice(): Boolean {
     val subscription by container.subscription.state.collectAsState()
     val preparing by container.subscription.preparing.collectAsState()
     val bot by container.bot.state.collectAsState()
-    val open = if (container.platform.purchasesInApp) "Открыть подписку" else "Открыть аккаунт"
+    val open = "Открыть подписку"
     if (preparing || bot.preparing) {
         Text("Готовим вашу локацию", style = AppTheme.type.screenTitle, color = AppTheme.colors.text)
         ProgressLine("Обычно это минута-две, она появится здесь сама")
@@ -58,9 +58,9 @@ internal fun ServiceStartNotice(): Boolean {
 internal fun ServiceStartRows() {
     val platform = LocalAppContainer.current.platform
     val navigator = LocalNavigator.current
-    if (platform.accountSignInInApp) RowItem(
+    RowItem(
         "Войти в аккаунт OpenFlux",
-        subtitle = if (platform.purchasesInApp) "По почте или через Telegram; подписка и подключение появятся сами" else "По почте или через Telegram; подключения появятся сами",
+        subtitle = "По почте или через Telegram; подписка и подключение появятся сами",
         onClick = { navigator.open(Dest.Auth) },
     )
     RowItem("Ключ или ссылка", subtitle = "От друга или из сервиса", onClick = { navigator.open(Dest.AddKey) })
@@ -76,7 +76,7 @@ internal fun serviceSubscriptionState(): SubscriptionState? {
 internal fun ServiceSubscriptionBanner(b: HomeBanner.Subscription) {
     val container = LocalAppContainer.current
     val navigator = LocalNavigator.current
-    Banner(b.look.line, Tone.Warning, action = if (container.platform.purchasesInApp) "Продлить" else "Открыть", onAction = { navigator.open(Dest.Account) })
+    Banner(b.look.line, Tone.Warning, action = "Продлить", onAction = { navigator.open(Dest.Account) })
 }
 
 /** A connection from the bot that the bot no longer serves: the way to a new one. */
@@ -99,7 +99,7 @@ internal fun ServiceSubscriptionGroupRow() {
         val look = sub.look(container.platform.now(), container.platform.utcOffsetSeconds)
         RowItem(
             sub.title.ifBlank { "Подписка" }, subtitle = look.line,
-            trailing = { TextAction(if (look.attention && container.platform.purchasesInApp) "Продлить" else "Открыть", { navigator.open(Dest.Account) }) },
+            trailing = { TextAction(if (look.attention) "Продлить" else "Открыть", { navigator.open(Dest.Account) }) },
         )
     }
 }

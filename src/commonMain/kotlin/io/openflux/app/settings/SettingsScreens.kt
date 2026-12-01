@@ -96,17 +96,15 @@ private fun SettingsPage.dest(): Dest = when (this) {
 fun SettingsRoot(selected: Dest? = null) {
     val navigator = LocalNavigator.current
     val android = LocalAppContainer.current.platform.kind.isPhone
-    val signIn = LocalAppContainer.current.platform.accountSignInInApp
-    val scripts = LocalAppContainer.current.platform.scriptsInApp
+    // The account, the services' sign-ins and the JS transports are a full build's (BuildExtras).
+    val full = buildExtras != null
     ScreenScaffold("Настройки") {
         Section(null) {
             for (p in SettingsPage.entries) {
-                if (p == SettingsPage.Experimental && !scripts) continue
-                if (p == SettingsPage.Account && !LocalAppContainer.current.platform.serviceInApp) continue
+                if (!full && (p == SettingsPage.Experimental || p == SettingsPage.Account || p == SettingsPage.Services)) continue
                 RowItem(
                     when {
                         p == SettingsPage.Vpn && android -> "VPN"
-                        p == SettingsPage.Account && !signIn -> buildExtras?.accountRowTitle ?: p.title
                         else -> p.title
                     },
                     leading = { Icon(p.icon, contentDescription = null, tint = AppTheme.colors.textSecondary) },
@@ -129,7 +127,7 @@ fun SettingsPageScreen(dest: Dest.SettingsPage) {
         when (page) {
             SettingsPage.Connection -> ConnectionPage()
             SettingsPage.Vpn -> VpnPage()
-            SettingsPage.Services -> ServicesPage()
+            SettingsPage.Services -> buildExtras?.ServicesPage()
             SettingsPage.Core -> CorePage()
             SettingsPage.Look -> LookPage()
             SettingsPage.Experimental -> buildExtras?.ExperimentalPage()
@@ -301,7 +299,7 @@ private fun SplitModeRow(title: String, subtitle: String, selected: Boolean, onS
 
 /** Yandex and Mail.ru sign-ins (spec 8.3, "Сервисы"). */
 @Composable
-private fun ServicesPage() {
+internal fun FullServicesPage() {
     val container = LocalAppContainer.current
     val navigator = LocalNavigator.current
     val toaster = LocalToaster.current
