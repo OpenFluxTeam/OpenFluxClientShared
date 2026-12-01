@@ -1,6 +1,7 @@
 package io.openflux.app
 
 import io.openflux.app.servers.LoginForm
+import io.openflux.app.servers.FullNodeEditorModel
 import io.openflux.app.servers.NodeEditorModel
 import io.openflux.app.servers.ServerLink
 import io.openflux.desktop.core.CliCoreLinks
@@ -77,7 +78,7 @@ class NodeEditorLiveTest {
                 id = form.trust()
             }
             assertNotNull(id, form.error ?: "no access")
-            val editor = NodeEditorModel(container, link, id, null, scope)
+            val editor = FullNodeEditorModel(container, link, id, null, scope)
             suspend fun idle(what: String, limitMs: Long = 240_000) {
                 val start = System.currentTimeMillis()
                 delay(300)
@@ -99,7 +100,7 @@ class NodeEditorLiveTest {
             val failure = editor.error ?: editor.verifyFailed
             connection.disconnect()
             editor.done?.let { done ->
-                NodeEditorModel(container, link, id, done.channel, scope).apply {
+                FullNodeEditorModel(container, link, id, done.channel, scope).apply {
                     load(); delay(300); while (busy != null) delay(300)
                     remove {}; delay(300); while (busy != null) delay(300)
                     println("removed: error=$error")

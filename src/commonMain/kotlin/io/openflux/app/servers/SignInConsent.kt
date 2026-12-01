@@ -24,7 +24,7 @@ class SignInConsent(private val settings: SettingsRepository) {
 
     class Ask(val kind: AccountKind, val proceed: () -> Unit)
 
-    fun given(kind: AccountKind): Boolean = kind in settings.settings.value.nodeSignInConsent
+    fun given(kind: AccountKind): Boolean = kind.name in settings.settings.value.nodeSignInConsent
 
     /** Runs [action] now if [kind]'s sign-in may go to nodes, else asks first and runs it on a yes. */
     fun withConsent(kind: AccountKind, action: () -> Unit) {
@@ -33,7 +33,7 @@ class SignInConsent(private val settings: SettingsRepository) {
 
     fun accept() {
         val ask = asking ?: return
-        settings.update { it.copy(nodeSignInConsent = it.nodeSignInConsent + ask.kind) }
+        settings.update { it.copy(nodeSignInConsent = it.nodeSignInConsent + ask.kind.name) }
         asking = null
         ask.proceed()
     }

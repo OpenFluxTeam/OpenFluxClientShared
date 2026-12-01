@@ -17,7 +17,8 @@ import kotlinx.coroutines.withTimeout
  * simply whatever it already is (it renews itself while it is used).
  */
 class NodeKeepingConnection(
-    private val inner: ConnectionService,
+    /** The connection itself; what it can do beyond a [ConnectionService] is asked of it (see exitSignIns). */
+    val inner: ConnectionService,
     private val hosting: PhpHostingService,
     private val scope: CoroutineScope,
 ) : ConnectionService by inner {

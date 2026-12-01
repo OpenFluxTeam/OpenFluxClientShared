@@ -45,11 +45,6 @@ import kotlinx.coroutines.launch
 internal fun FullExperimentalPage() {
     val container = LocalAppContainer.current
     val navigator = LocalNavigator.current
-    // Nothing here where the app may not take JS transports (PlatformServices.scriptsInApp), whatever opened it.
-    if (!container.platform.scriptsInApp) {
-        LaunchedEffect(Unit) { navigator.back() }
-        return
-    }
     val settings by container.settings.settings.collectAsState()
     Section(null) {
         Toggle(
@@ -71,8 +66,7 @@ internal fun FullAboutVersionRow() {
     val toaster = LocalToaster.current
     val platform = container.platform
     val taps = remember(container) { VersionTaps(container.settings) }
-    if (platform.developerModeInApp) RowItem("Версия приложения", subtitle = platform.appVersion, onClick = { taps.tap()?.let(toaster::show) })
-    else ValueRow("Версия приложения", platform.appVersion)
+    RowItem("Версия приложения", subtitle = platform.appVersion, onClick = { taps.tap()?.let(toaster::show) })
 }
 
 /** "О программе": the last release the app knows of. */
@@ -80,7 +74,6 @@ internal fun FullAboutVersionRow() {
 internal fun FullAboutReleaseRow() {
     val container = LocalAppContainer.current
     val platform = container.platform
-    if (!platform.selfUpdates) return
     val settings by container.settings.settings.collectAsState()
     val update by container.updates.state.collectAsState()
     ValueRow(
@@ -105,8 +98,7 @@ internal fun FullAboutControls() {
     val scope = rememberCoroutineScope()
     val platform = container.platform
     val settings by container.settings.settings.collectAsState()
-    // A store updates the app where it does not update itself: no checking, downloading or channel here.
-    if (platform.selfUpdates) {
+    run {
         val update by container.updates.state.collectAsState()
         val offered = update as? UpdateState.Available
         if (offered != null) PrimaryButton("Обновить до ${offered.release.version}", container.updates::install, Modifier.fillMaxWidth())

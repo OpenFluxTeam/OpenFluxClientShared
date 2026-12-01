@@ -1,5 +1,6 @@
 package io.openflux.app.servers
 
+import io.openflux.app.shell.buildExtras
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,7 +66,7 @@ import kotlinx.coroutines.launch
 fun NodeScreen(dest: Dest.Node) {
     val container = LocalAppContainer.current
     val link = LocalServerLink.current
-    val m = rememberScreenModel { NodeEditorModel(container, link, dest.server, dest.channel, it) }
+    val m = rememberScreenModel { buildExtras?.nodeEditor(container, link, dest.server, dest.channel, it) ?: NodeEditorModel(container, link, dest.server, dest.channel, it) }
     LaunchedEffect(m) { if (m.installed == null && link.hasAccess(dest.server)) m.load() }
     NodeEditor(m, dest.server)
 }
@@ -76,7 +77,7 @@ fun NewNodeScreen(dest: Dest.NewNode) {
     val container = LocalAppContainer.current
     val link = LocalServerLink.current
     val navigator = LocalNavigator.current
-    val m = rememberScreenModel { NodeEditorModel(container, link, dest.server, null, it) }
+    val m = rememberScreenModel { buildExtras?.nodeEditor(container, link, dest.server, null, it) ?: NodeEditorModel(container, link, dest.server, null, it) }
     LaunchedEffect(m) { if (dest.quick && m.busy == null && m.verifyFailed == null && m.done == null) m.install() }
     LaunchedEffect(m.done) { m.done?.let { navigator.replaceTop(it) } }
     NodeEditor(m, dest.server)
@@ -113,12 +114,7 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
                     IconAction(Icons.Rounded.MoreVert, "Ещё", { menu = true })
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("Обновить состояние") }, { menu = false; m.load() })
-                        if (info.transportTypes.any { it == TransportType.VYANDEX || it == TransportType.YANDEX }) {
-                            DropdownMenuItem({ Text("Передать вход в Яндекс ноде") }, { menu = false; m.pushYandexSignIn() })
-                        }
-                        if (info.transportTypes.any { it == TransportType.MAILRU }) {
-                            DropdownMenuItem({ Text("Передать вход в Mail.ru ноде") }, { menu = false; m.pushMailruSignIn() })
-                        }
+                        buildExtras?.NodeSignInMenu(m, info) { menu = false }
                         DropdownMenuItem({ Text("Удалить с сервера", color = AppTheme.colors.danger) }, { menu = false; removeAsk = true })
                     }
                 }
@@ -189,27 +185,22 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
                     onValue = { v -> m.edit { it.copy(yandexDoc = v) } },
                     label = "Ссылка на документ Яндекса",
                     actions = {
-                        TextAction("Создать в Яндексе", m::createYandexDocument, enabled = editable)
+                        buildExtras?.NodeDocumentAction(m, TransportType.VYANDEX, editable)
                         if (d.yandexDoc.isNotBlank()) TextAction("Проверить", m::checkDocument, enabled = editable)
                     },
                 )
             }
-            Toggle(TransportType.MAILRU.title, d.mailru, { on -> m.edit { it.copy(mailru = on) } }, enabled = editable)
-            if (d.mailru) {
-                LinkRow(d.mailruLink, { v -> m.edit { it.copy(mailruLink = v) } }, "Публичная ссылка Mail.ru") {
-                    TextAction("Создать в Облаке Mail.ru", m::createMailruDocument, enabled = editable)
-                }
-            }
+            buildExtras?.NodeMailru(m, d, editable)
             Toggle(TransportType.BOARDS.title, d.board, { on -> m.edit { it.copy(board = on) } }, enabled = editable)
             if (d.board) {
                 LinkRow(d.boardLink, { v -> m.edit { it.copy(boardLink = v) } }, "Ссылка на доску") {
-                    TextAction("Создать доску", m::createBoard, enabled = editable)
+                    buildExtras?.NodeDocumentAction(m, TransportType.BOARDS, editable)
                 }
             }
             Toggle(TransportType.TELEMOST.title, d.telemost, { on -> m.edit { it.copy(telemost = on) } }, enabled = editable)
             if (d.telemost) {
                 LinkRow(d.telemostLink, { v -> m.edit { it.copy(telemostLink = v) } }, "Ссылка на конференцию") {
-                    TextAction("Создать в Телемосте", m::createTelemost, enabled = editable)
+                    buildExtras?.NodeDocumentAction(m, TransportType.TELEMOST, editable)
                 }
             }
             Toggle(
@@ -283,7 +274,7 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
             dismiss = "Остаться",
         )
     }
-    SignInConsentDialog(m.signInConsent)
+    buildExtras?.NodeSignInConsent(m)
     if (removeAsk) {
         ConfirmDialog(
             title = "Удалить ноду?",
@@ -299,7 +290,7 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
 
 /** A transport's link field under its switch, with what can be done about it. */
 @Composable
-private fun LinkRow(value: String, onValue: (String) -> Unit, label: String, actions: @Composable () -> Unit) {
+internal fun LinkRow(value: String, onValue: (String) -> Unit, label: String, actions: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = AppTheme.spacing.l, vertical = AppTheme.spacing.s)) {
         Field(value, onValue, label, mono = true)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs)) { actions() }

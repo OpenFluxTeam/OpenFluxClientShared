@@ -68,12 +68,7 @@ internal fun OpenFluxApp(container: AppContainer, scrollbars: Scrollbars, shortc
     val navigator = rememberAppNavigator(container)
     val serverLink = remember(container) { link ?: ServerLink(container) }
     DisposableEffect(serverLink) { onDispose { serverLink.close() } }
-    // While the app runs, nodes that got a sign-in from it get it again when it changes or they say it expired.
-    val signInKeeper = remember(serverLink) { io.openflux.app.servers.nodeSignInKeeper(container, serverLink) }
-    LaunchedEffect(signInKeeper) {
-        // Off the frame clock: its waits are real minutes, also under a UI test.
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { signInKeeper.run(container.accounts.sessions) }
-    }
+    buildExtras?.KeepNodeSignIns(container, serverLink)
     var addOpen by rememberSaveable { mutableStateOf(false) }
     // A key or a profile link opened from outside (a scanned code, a chat) goes to "Ключ, ссылка или файл".
     LaunchedEffect(container) {
@@ -107,14 +102,13 @@ internal fun OpenFluxApp(container: AppContainer, scrollbars: Scrollbars, shortc
                 // Above the bottom bar on a phone.
                 ToastHost(toaster, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 88.dp))
             }
-            CaptchaOverlay()
-            SignInOverlay()
-            ScriptSettingsOverlay()
+            // A service's check or sign-in and a JS transport's settings, in the built-in browser: a full build's.
+            buildExtras?.BrowserOverlays()
             if (addOpen) {
                 AddMenu(
                     cameraScan = container.platform.cameraScanSupported,
-                    account = container.platform.accountSignInInApp && container.platform.serviceInApp,
-                    service = container.platform.serviceInApp,
+                    account = buildExtras != null,
+                    service = buildExtras != null,
                     onChoice = { choice ->
                         addOpen = false
                         when (choice) {

@@ -140,14 +140,6 @@ interface ConnectionService {
     fun submitCaptcha()
     fun dismissCaptcha()
 
-    /**
-     * Hands the saved sign-in of [kind] to the exit over the tunnel, for
-     * each of the profile's transports of that service; the exit applies
-     * and keeps it. Returns how many transports it went to.
-     */
-    suspend fun pushAccountToExit(kind: AccountKind): Int =
-        throw UnsupportedOperationException("Передать вход ноде здесь нельзя")
-
     /** Stops the core and undoes system changes; called once on app exit. */
     fun shutdown()
 }
@@ -290,43 +282,6 @@ interface PlatformServices {
     /** Where "Поддержка" in About leads (a chat or a site); null hides it. */
     val supportUrl: String? get() = null
 
-    /** The app downloads and installs its own releases; false where a store updates it (iOS: TestFlight, the App Store). */
-    val selfUpdates: Boolean get() = true
-
-    /**
-     * The app may offer buying: plans, invoices, renewing, the bot's purchase. False where the store allows buying a
-     * digital service only through itself (iOS): the account then shows its state and connections, never a way to pay.
-     */
-    val purchasesInApp: Boolean get() = true
-
-    /**
-     * The app may sign in to (and so create) an OpenFlux account: by email or Telegram, from Home, ＋ and the
-     * account screen. False on iOS: an account made in an app has to be deletable in it (App Store 5.1.1(v)) and a
-     * subscription bought elsewhere then needs an in-app purchase as well (3.1.3(b)). There a bot connection still
-     * comes in as a link (＋ → Ключ, ссылка или файл), which needs no account.
-     */
-    val accountSignInInApp: Boolean get() = true
-
-    /**
-     * The app knows the OpenFlux service: its account screen, subscription keys, the bot's connection links, the
-     * words "подписка" and "бот". False on iOS, where the app is only a free client for one's own servers and
-     * openflux:// configs: nothing there names, opens or reaches a paid service (App Store 3.1.1, 3.1.3).
-     */
-    val serviceInApp: Boolean get() = true
-
-    /**
-     * The app may take JS transports (Settings → Экспериментальное: a catalog, adding one by link) and run them in the
-     * core. False on iOS: an App Store app may not download code that changes what it does (2.5.2), and a feature
-     * that appears after review reads as a hidden one (5.6). There only the core's own transports exist.
-     */
-    val scriptsInApp: Boolean get() = true
-
-    /**
-     * Ten taps on the version turn developer mode on. False on iOS, where a gesture that unlocks more reads as a
-     * hidden feature to App Review (5.6).
-     */
-    val developerModeInApp: Boolean get() = true
-
     /**
      * Reads a downloaded transport and returns the core's JSON trust report
      * (name, version, params, signature, fingerprint, official) without
@@ -424,7 +379,7 @@ interface NodeWizardService {
      * the channel as it is now.
      */
     suspend fun pushSignIn(channel: String, transports: List<NodeTransport>, sudoPassword: String, cookieHeader: String): InstalledChannel =
-        throw NodeWizardException("Передача входа ноде здесь не поддерживается")
+        throw NodeWizardException("Здесь не поддерживается")
 
     /** [shareLink] for a channel already on the server: the link keeps its [context]. */
     suspend fun channelShareLink(name: String, key: String, host: String, port: Int, transports: List<NodeTransport>, context: String): String =
@@ -470,7 +425,8 @@ class AppContainer(
     val platform: PlatformServices,
     val shareCodec: ShareLinkCodec,
     val nodeWizard: NodeWizardService,
-    val accounts: Accounts,
+    /** Sign-ins to the services whose documents carry the tunnel; none in a build without them (iOS). */
+    accounts: Accounts? = null,
     /** The "без сервера" wizard's steps: a PHP node on an ordinary web host, put there over FTP by the core. */
     val phpHosting: PhpHostingService = PhpHostingService(),
     /** Installed JS script transports; in-memory no-op unless the platform ships one. */
@@ -487,6 +443,9 @@ class AppContainer(
 ) {
     // The OpenFlux service, the script transports' updates and the app's own are a full build's: they are made
     // through ServiceExtras, so a build without them (iOS) carries none of their code. Nothing asks for them there.
+    /** The saved sign-ins (Яндекс, Mail.ru). Only a full build's screens ask for them (BuildExtras). */
+    val accounts: Accounts by lazy { accounts ?: error("this build signs in to no third-party service") }
+
     private fun extras(): ServiceExtras = serviceExtras ?: error("this build has no OpenFlux service, script updates or app updates")
 
     val subscriptionApi: SubscriptionApi by lazy { subscriptionApi ?: extras().noSubscriptionApi }
