@@ -34,7 +34,7 @@ class NodeScreenTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Cups.online")).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("Cups.online").performClick()
         onNodeWithText("Изменено: 1").assertIsDisplayed()
-        onNodeWithText("Применить").performClick()
+        onNodeWithText("Настроить транспорты").performClick()
         waitUntil(timeoutMillis = 5_000) { server.channels.getValue("of-x").transports.size == 2 }
         assertEquals(listOf("vyandex", "cupsonline"), server.channels.getValue("of-x").transports.map { it.type })
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Изменено: 1")).fetchSemanticsNodes().isEmpty() }

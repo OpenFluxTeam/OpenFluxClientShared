@@ -26,8 +26,8 @@ class ShareScreensTest {
         setContent { OpenFluxApp(c, NoScrollbars, Shortcuts()) }
         val link = runBlocking { FakeShareLinkCodec().encode(ShareConfig(name = "От друга", secret = "s".repeat(64), transports = listOf(ShareTransport(type = "direct", dial = "203.0.113.7:8445", priority = 50)))) }
         runOnIdle { c.incomingLink.value = link }
-        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Добавить профиль")).fetchSemanticsNodes().isNotEmpty() && onAllNodes(hasText("От друга")).fetchSemanticsNodes().isNotEmpty() }
-        onNodeWithText("Добавить профиль").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Только добавить")).fetchSemanticsNodes().isNotEmpty() && onAllNodes(hasText("От друга")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Только добавить").performClick()
         waitUntil(timeoutMillis = 5_000) { c.profiles.profiles.value.size == 1 }
         assertEquals("От друга", c.profiles.profiles.value.single().name)
     }

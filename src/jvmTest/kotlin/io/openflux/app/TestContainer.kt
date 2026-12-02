@@ -45,9 +45,10 @@ fun testContainer(
     bot: io.openflux.desktop.service.BotApi = io.openflux.desktop.service.NoBotApi,
     signIn: io.openflux.desktop.service.SignInSupport = io.openflux.desktop.service.NoSignIn,
     scripts: io.openflux.desktop.service.ScriptRepository = io.openflux.desktop.service.InMemoryScriptRepository(),
+    accounts: io.openflux.desktop.service.Accounts = testAccounts(CoroutineScope(Dispatchers.Unconfined)),
 ): AppContainer = AppContainer(
     TestProfiles(), TestSettings(), connection, platform, FakeShareLinkCodec(), node,
-    testAccounts(CoroutineScope(Dispatchers.Unconfined)),
+    accounts,
     phpHosting = hosting,
     subscriptionApi = subscriptions,
     botApi = bot,

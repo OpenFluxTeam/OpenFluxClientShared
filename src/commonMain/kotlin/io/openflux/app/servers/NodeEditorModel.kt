@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import io.openflux.app.nav.Dest
 import io.openflux.desktop.model.AccountCookies
 import io.openflux.desktop.model.AccountKind
+import io.openflux.desktop.model.ConnectionMode
+import io.openflux.desktop.model.ConnectionState
 import io.openflux.desktop.model.DocumentKind
 import io.openflux.desktop.model.InstalledChannel
 import io.openflux.desktop.model.NodeDocuments
@@ -18,6 +20,9 @@ import io.openflux.desktop.model.ExtraTransport
 import io.openflux.desktop.model.NodeTransport
 import io.openflux.desktop.model.NodeTransports
 import io.openflux.desktop.model.ScriptSettingsCodec
+import io.openflux.desktop.model.ShareConfig
+import io.openflux.desktop.model.ShareTransport
+import io.openflux.desktop.model.profile
 import kotlin.io.encoding.Base64
 import io.openflux.desktop.service.AccountException
 import io.openflux.desktop.service.AppContainer
@@ -25,6 +30,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlin.uuid.Uuid
 
 /**
  * One node on a server, made or changed (spec 5.3): the same editor for both. A new node ([channelId] null) is
@@ -50,15 +58,27 @@ class NodeEditorModel(
         AccountCookies.header(container.accounts.validSession(AccountKind.Mailru)?.cookies.orEmpty())
     },
 ) {
+    @Serializable
+    private data class SavedDraft(val draft: NodeDraft, val base: NodeDraft?)
+
+    data class CarrierCheck(val carrier: ShareTransport, val passed: Boolean, val pingMs: Long?)
+
+    data class ConnectionLinkCheck(val config: ShareConfig, val checks: List<CarrierCheck>, val checkedAt: Long) {
+        val passed: List<ShareTransport> get() = checks.filter { it.passed }.map { it.carrier }
+        val partial: Boolean get() = passed.size != config.transports.size
+    }
+
     val creating: Boolean get() = channelId == null && installedId == null
 
     private var installedId: String? = channelId
+    private val draftStoreKey = "node-draft:$serverId:${channelId.orEmpty()}"
+    private val initialDraft = NodeDraft(name = defaultName(null))
 
     var installed by mutableStateOf<InstalledChannel?>(null)
         private set
     var original by mutableStateOf<NodeDraft?>(null)
         private set
-    var draft by mutableStateOf(NodeDraft(name = defaultName(null)))
+    var draft by mutableStateOf(if (creating) restoreDraft(null) ?: initialDraft else initialDraft)
         private set
 
     private var busyText by mutableStateOf<String?>(null)
@@ -73,6 +93,16 @@ class NodeEditorModel(
     var verifyFailed by mutableStateOf<String?>(null)
         private set
     var verified by mutableStateOf<NodeVerifier.Result?>(null)
+        private set
+    var connectionLinkCheck by mutableStateOf<ConnectionLinkCheck?>(null)
+        private set
+    var connectionLinkCheckPending by mutableStateOf(false)
+        private set
+    var checkingConnectionLink by mutableStateOf(false)
+        private set
+    var connectionLinkProgress by mutableStateOf<String?>(null)
+        private set
+    var preparingTransports by mutableStateOf(false)
         private set
     /** Set when a new node is installed and proven (or kept anyway): the screen becomes this node's. */
     var done by mutableStateOf<Dest.Node?>(null)
@@ -105,6 +135,9 @@ class NodeEditorModel(
         return true
     }
 
+    private fun needsProvisionConsent(d: NodeDraft, again: () -> Unit): Boolean =
+        signInsFor(d).any { needsConsent(it, again) }
+
     private val host: String get() = hostOf(serverId)
     /** The server's address, for the node's "address:port". */
     val serverHost: String get() = host
@@ -112,7 +145,7 @@ class NodeEditorModel(
     val changes: Int get() = original?.let { draft.changes(it) } ?: 0
     /** Why "Применить" cannot run now; null when it can. */
     val applyProblem: String? get() = original?.let { draft.applyProblem(it) }
-    val hasUnsaved: Boolean get() = changes > 0
+    val hasUnsaved: Boolean get() = if (creating) draft != initialDraft else changes > 0
 
     /** This node's profile on this device: the one with its key, or one dialing its address. */
     val localProfile: Profile?
@@ -126,13 +159,15 @@ class NodeEditorModel(
         }
 
     fun edit(transform: (NodeDraft) -> NodeDraft) {
+        if (job?.isActive == true || signInConsent.asking != null) return
         draft = transform(draft)
         error = null
         notice = null
     }
 
     fun discard() {
-        original?.let { draft = it }
+        draft = original ?: initialDraft
+        forgetDraft()
         error = null
     }
 
@@ -146,12 +181,14 @@ class NodeEditorModel(
         val id = installedId ?: return@run
         val info = link.call(serverId, retry = true) { showChannel(id, sudo()) }
         installed = info
+        connectionLinkCheck = null
         val o = NodeDraft.of(info, localProfile?.name ?: defaultName(id))
+        draft = if (original == null) restoreDraft(o) ?: o else o
         original = o
-        draft = o
     }
 
     fun apply() {
+        if (job?.isActive == true || signInConsent.asking != null) return
         val o = original ?: return
         val d = draft
         if (!d.serverChanged(o)) {
@@ -161,19 +198,25 @@ class NodeEditorModel(
             return
         }
         d.applyProblem(o)?.let { error = it; return }
-        if (needsConsent(cookiesFor(d), ::apply)) return
+        if (needsProvisionConsent(d, ::apply)) return
         run("Применяю на сервере…") {
             val id = installedId ?: return@run
-            val ready = withRooms(d)
+            val ready = provisionTransports(d) ?: return@run
+            if (needsProvisionConsent(ready, ::apply)) return@run
+            val signIns = signInsFor(ready)
             val transports = withPackages(ready.toTransports())
-            val now = link.call(serverId) { setTransports(id, transports, sudo(), cookiesFor(ready), ready.mode) }
+            val now = link.call(serverId) { setTransports(id, transports, sudo(), signIns.firstOrNull().orEmpty(), ready.mode) }
             pendingCookies = ""
             installed = now
+            connectionLinkCheck = null
             refreshProfile(now, ready.name)
             val fresh = NodeDraft.of(now, ready.name)
             original = fresh
             draft = fresh
+            forgetDraft()
+            forwardAdditionalSignIns(now, signIns)
             notice = "Применено"
+            connectionLinkCheckPending = true
         }
     }
 
@@ -252,24 +295,90 @@ class NodeEditorModel(
         notice = "Подключаюсь через «${p.name}»"
     }
 
+    fun checkConnectionLink() = run("Готовлю проверку транспортов…") {
+        connectionLinkCheckPending = false
+        if (hasUnsaved) return@run
+        connectionLinkCheck = null
+        val profile = adopt()
+        val config = profile.toShare().getOrElse { throw NodeWizardException("Из этой ноды нельзя собрать ссылку для подключения") }
+        val addresses = link.call(serverId) { resolve(host) }
+        val connection = container.connection
+        val state = connection.state.value
+        val previous = (state as? ConnectionState.Connected)?.takeIf { it.mode == ConnectionMode.Client }?.profile
+        if (state !is ConnectionState.Idle && state !is ConnectionState.Failed && previous?.id != profile.id) {
+            throw NodeWizardException("Отключите текущее подключение, чтобы проверить эту ноду")
+        }
+        val carriers = config.transports.filterNot { it.type == TransportType.DIRECT.cliName }
+            .ifEmpty { config.transports }
+        checkingConnectionLink = true
+        val checks = mutableListOf<CarrierCheck>()
+        try {
+            for ((index, carrier) in carriers.withIndex()) {
+                val type = TransportType.fromCli(carrier.type) ?: continue
+                val isolated = Profile.fromShare(
+                    config.copy(transports = listOf(carrier)), "${profile.id}-verify-$index", profile.createdAt, profile.source,
+                )
+                connectionLinkProgress = "Проверяю ${type.shortLabel} · ${index + 1} из ${carriers.size}"
+                val result = try {
+                    verifier.verify(isolated, addresses, type, isolatedCarrier = true)
+                    val ping = connection.traffic.value.transports.firstOrNull { it.name == type.cliName }?.pingMs?.takeIf { it >= 0 }
+                    CarrierCheck(carrier, true, ping)
+                } catch (_: NodeWizardException) {
+                    CarrierCheck(carrier, false, null)
+                } finally {
+                    if (connection.state.value.profile?.id == isolated.id) connection.disconnect()
+                }
+                checks += result
+            }
+            connectionLinkCheck = ConnectionLinkCheck(config.copy(transports = carriers), checks.toList(), container.platform.now())
+        } finally {
+            checkingConnectionLink = false
+            connectionLinkProgress = null
+            if (previous != null && connection.state.value.profile?.id != previous.id) {
+                connection.connect(previous, ConnectionMode.Client)
+            }
+        }
+    }
+
+    fun deliverConnectionLink(share: Boolean) = run("Готовлю ссылку для подключения…") {
+        if (hasUnsaved) return@run
+        val proof = connectionLinkCheck ?: return@run
+        val passed = proof.passed.takeIf { it.isNotEmpty() } ?: return@run
+        if (proof.partial && proof.config.negotiate && proof.config.context.isBlank()) {
+            throw NodeWizardException("У ноды нет контекста для частичной ссылки. Обновите состояние ноды и повторите проверку.")
+        }
+        val text = container.shareCodec.encode(proof.config.copy(transports = passed))
+        if (!share || !container.platform.shareText(text)) {
+            container.platform.setClipboardText(text)
+            notice = "Ссылка для подключения скопирована"
+        }
+    }
+
     // ---- a new node ----
 
     fun install() {
+        if (job?.isActive == true || signInConsent.asking != null) return
         draft.problem()?.let { error = it; return }
-        if (needsConsent(cookiesFor(draft), ::install)) return
+        if (needsProvisionConsent(draft, ::install)) return
         run("Готовлю ноду…") {
-            val ch = link.call(serverId) { newChannel() }
-            val ready = withRooms(draft)
+            val ready = provisionTransports(draft) ?: return@run
+            if (needsProvisionConsent(ready, ::install)) return@run
+            val signIns = signInsFor(ready)
             val transports = withPackages(ready.toTransports())
+            val ch = link.call(serverId) { newChannel() }
             busyText = "Спрашиваю сервер, что изменится…"
-            val plan = link.call(serverId, retry = true) { plan(ch.id, transports, cookiesFor(ready).isNotEmpty(), ready.autoUpdate, ready.mode) }
+            val plan = link.call(serverId, retry = true) { plan(ch.id, transports, signIns.isNotEmpty(), ready.autoUpdate, ready.mode) }
             busyText = "Устанавливаю ноду: ядро, настройки, запуск…"
-            val signIn = cookiesFor(ready)
+            val signIn = signIns.firstOrNull().orEmpty()
             link.call(serverId) { apply(ch, transports, plan.port, ready.autoUpdate, sudo(), signIn, ready.mode) }
             signInKind(signIn)?.let { recordNodeSignIn(container, serverId, ch.id, it) }
             pendingCookies = ""
             installedId = ch.id
             val name = ready.name.trim().ifEmpty { defaultName(ch.id) }
+            forgetDraft()
+            val info = link.call(serverId) { showChannel(ch.id, sudo()) }
+            installed = info
+            original = ready
             val text = link.call(serverId) { shareLink(name, ch.key, host, plan.port, transports) }
             val p = Profile.fromShare(container.shareCodec.decode(text), container.profiles.newId(), container.platform.now(), ProfileSource.Node)
                 .copy(icon = "ic_terminal", name = name)
@@ -277,16 +386,23 @@ class NodeEditorModel(
             container.profiles.upsert(p)
             container.settings.update { it.copy(selectedProfileId = p.id) }
             candidate = p
-            prove(p, transports.firstOrNull()?.let { TransportType.fromCli(it.type) })
+            forwardAdditionalSignIns(info, signIns)
+            prove(p)
         }
     }
 
     fun retryVerify() {
         val p = candidate ?: return
-        run("Проверяю ноду…") { prove(p, null) }
+        run("Проверяю ноду…") { prove(p) }
     }
 
-    fun stopWaiting() = verifier.stopWaiting()
+    fun stopWaiting() {
+        if (checkingConnectionLink) job?.cancel() else verifier.stopWaiting()
+    }
+
+    fun cancelPreparation() {
+        if (preparingTransports) job?.cancel()
+    }
 
     /** Keeps the new node though the check did not pass. */
     fun keepAnyway() {
@@ -305,12 +421,13 @@ class NodeEditorModel(
         verifyFailed = null
     }
 
-    private suspend fun prove(p: Profile, primary: TransportType?) {
+    private suspend fun prove(p: Profile) {
         verifyFailed = null
         try {
             val addresses = link.call(serverId) { resolve(host) }
-            verified = verifier.verify(p, addresses, primary)
+            verified = verifier.verify(p, addresses, primary = null)
             done = Dest.Node(serverId, installedId ?: return)
+            connectionLinkCheckPending = true
         } catch (e: NodeWizardException) {
             verifyFailed = e.message ?: "Проверка не прошла"
         }
@@ -320,12 +437,21 @@ class NodeEditorModel(
 
     /** Makes the node's Yandex document in the built-in browser (signing in to Yandex there) and checks it. */
     fun createYandexDocument() = run("Открываю Яндекс во встроенном браузере…") {
+        try {
+            createYandexDocumentNow()
+        } catch (e: AccountException) {
+            if (!e.cancelled) throw e
+        }
+    }
+
+    private suspend fun createYandexDocumentNow() {
         val doc = container.nodeWizard.createDocument(NodeDocuments.fileName(draft.name, host, container.platform.now())) { busyText = it }
         if (NodeDocuments.signedIn(doc.cookieHeader)) {
             pendingCookies = doc.cookieHeader
             pendingCookiesDoc = NodeDocuments.clean(doc.url) ?: doc.url
         }
         draft = draft.copy(yandexDoc = doc.url, volga = draft.volga || !draft.yandexDocs)
+        rememberDraft()
         checkDocumentNow(doc.url)
     }
 
@@ -354,10 +480,17 @@ class NodeEditorModel(
         draft = draft.copy(board = true, boardLink = url)
     }
 
-    /** The node's Telemost conference: the Telemost page opens in the built-in browser and the person makes it there. */
-    fun createTelemost() = run("Открываю Телемост во встроенном браузере…") {
-        val url = accountDocument { container.accounts.createDocument(DocumentKind.TelemostConference, it) } ?: return@run
-        draft = draft.copy(telemost = true, telemostLink = url)
+    fun createTelemost() = run("Создаю конференцию Телемоста…") {
+        val url = createTelemostLink() ?: return@run
+        draft = draft.copy(telemost = true, telemostLink = url, telemostRequestId = "")
+        rememberDraft()
+    }
+
+    private suspend fun createTelemostLink(): String? {
+        val requestId = draft.telemostRequestId.ifEmpty { Uuid.random().toString() }
+        draft = draft.copy(telemostRequestId = requestId)
+        rememberDraft()
+        return accountDocument { container.accounts.createDocument(DocumentKind.TelemostConference, requestId) }
     }
 
     /** New Avito Code rooms now (made by the server, as on applying), so their code can be seen, copied or kept. */
@@ -387,21 +520,83 @@ class NodeEditorModel(
         return s
     }
 
-    private suspend fun withRooms(d: NodeDraft): NodeDraft {
+    private suspend fun provisionTransports(d: NodeDraft): NodeDraft? {
+        if (!d.needsProvisioning) return d
+        preparingTransports = true
+        try {
+            return createMissingTransports(d)
+        } finally {
+            preparingTransports = false
+        }
+    }
+
+    private suspend fun createMissingTransports(d: NodeDraft): NodeDraft? {
+        rememberDraft()
         var r = d
+        if (r.needsNewYandexDoc) {
+            busyText = "Создаю общий документ Яндекса…"
+            try {
+                createYandexDocumentNow()
+            } catch (e: AccountException) {
+                if (e.cancelled) return null
+                throw e
+            }
+            r = r.copy(yandexDoc = draft.yandexDoc)
+        }
+        if (r.needsMailruDocument) {
+            busyText = "Создаю документ в Облаке Mail.ru…"
+            val url = accountDocument { container.accounts.createDocument(DocumentKind.MailruDocument, it) } ?: return null
+            r = r.copy(mailruLink = url)
+            draft = draft.copy(mailruLink = url)
+            rememberDraft()
+        }
+        if (r.needsBoard) {
+            busyText = "Создаю доску в Яндексе…"
+            val url = accountDocument { container.accounts.createDocument(DocumentKind.YandexBoard, it) } ?: return null
+            r = r.copy(boardLink = url)
+            draft = draft.copy(boardLink = url)
+            rememberDraft()
+        }
+        if (r.needsTelemostConference) {
+            busyText = "Создаю конференцию Телемоста…"
+            val url = createTelemostLink() ?: return null
+            r = r.copy(telemostLink = url, telemostRequestId = "")
+            draft = draft.copy(telemostLink = url, telemostRequestId = "")
+            rememberDraft()
+        }
         if (r.cups && r.cupsRooms.isEmpty()) {
             busyText = "Создаю комнаты cups.online…"
             val rooms = link.call(serverId) { this.createCupsRooms() }
             r = r.copy(cupsRooms = rooms)
             draft = draft.copy(cupsRooms = rooms)
+            rememberDraft()
         }
         if (r.avito && r.avitoRooms.isEmpty()) {
             busyText = "Создаю комнаты Avito…"
             val rooms = link.call(serverId) { this.createAvitoRooms() }
             r = r.copy(avitoRooms = rooms)
             draft = draft.copy(avitoRooms = rooms)
+            rememberDraft()
         }
         return r
+    }
+
+    private fun restoreDraft(base: NodeDraft?): NodeDraft? {
+        val text = container.platform.loadSecret(draftStoreKey) ?: return null
+        val saved = runCatching { Json.decodeFromString<SavedDraft>(text) }.getOrNull() ?: return null
+        if ((base == null) != (saved.base == null)) return null
+        if (base != null && saved.base?.serverChanged(base) == true) return null
+        return saved.draft
+    }
+
+    private fun rememberDraft() {
+        if (container.platform.secretStoreSupported) {
+            container.platform.saveSecret(draftStoreKey, Json.encodeToString(SavedDraft(draft, original)))
+        }
+    }
+
+    private fun forgetDraft() {
+        if (container.platform.secretStoreSupported) container.platform.deleteSecret(draftStoreKey)
     }
 
     /**
@@ -442,9 +637,19 @@ class NodeEditorModel(
      * The sign-in goes along with a Yandex document (only the one it made) or, failing that, with a Mail.ru
      * document: the app's saved Mail.ru account, since Mail.ru no longer opens a public document anonymously.
      */
-    private fun cookiesFor(d: NodeDraft): String {
-        if (d.needsYandexDoc && pendingCookiesDoc.isNotEmpty() && d.yandexDoc == pendingCookiesDoc) return pendingCookies
-        return if (d.mailru && d.mailruLink.isNotBlank()) mailruCookies().takeIf(NodeDocuments::signedInMailru).orEmpty() else ""
+    private fun signInsFor(d: NodeDraft): List<String> = buildList {
+        if (d.needsYandexDoc && pendingCookies.isNotEmpty() && d.yandexDoc == pendingCookiesDoc) add(pendingCookies)
+        if (d.mailru && d.mailruLink.isNotBlank()) {
+            mailruCookies().takeIf(NodeDocuments::signedInMailru)?.let(::add)
+        }
+    }
+
+    private suspend fun forwardAdditionalSignIns(info: InstalledChannel, signIns: List<String>) {
+        for (cookies in signIns.drop(1)) {
+            // This call merges a provider's sign-in into the existing cookie store.
+            link.call(serverId) { pushSignIn(info.id, info.transports, sudo(), cookies) }
+            signInKind(cookies)?.let { recordNodeSignIn(container, serverId, info.id, it) }
+        }
     }
 
     /** Whose sign-in a Cookie header is, as the core routes it: Session_id is Yandex's, Mpop Mail.ru's. */

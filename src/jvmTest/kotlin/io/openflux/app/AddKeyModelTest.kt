@@ -41,6 +41,17 @@ class AddKeyModelTest {
     }
 
     @Test
+    fun importingTheSameProfileAgainOpensTheExistingProfile() = runTest {
+        val m = AddKeyModel(c, this)
+        val invitation = link("Нода друга")
+        m.onText(invitation); advanceUntilIdle()
+        val first = m.add()
+        m.onText(invitation); advanceUntilIdle()
+        assertEquals(first, m.add())
+        assertEquals(1, c.profiles.profiles.value.size)
+    }
+
+    @Test
     fun aSubscriptionKeyIsPreviewedAndAdded() = runTest {
         api.document = SubscriptionDocument(title = "Мой VPN", status = SubStatus.ACTIVE, profiles = listOf(DocProfile("1", "Амстердам", "x")))
         val m = AddKeyModel(c, this)

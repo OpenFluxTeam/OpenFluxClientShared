@@ -42,14 +42,19 @@ class NodeVerifier(
         stop = true
     }
 
-    suspend fun verify(candidate: Profile, serverAddresses: Set<String>, primary: TransportType?): Result {
+    suspend fun verify(
+        candidate: Profile,
+        serverAddresses: Set<String>,
+        primary: TransportType?,
+        isolatedCarrier: Boolean = false,
+    ): Result {
         val connection = container.connection
         stop = false
         stage = "Подключаюсь к ноде…"
         try {
             val before = connection.state.value
             connection.connect(candidate, ConnectionMode.Client)
-            val deadline = now() + timeoutMs
+            val deadline = now() + if (isolatedCarrier) minOf(timeoutMs, 30_000) else timeoutMs
             var started = false
             var lastProblem = ""
             var ip: String? = null
@@ -81,7 +86,14 @@ class NodeVerifier(
                             ip = address.ip
                             proven = true
                         }
-                        is ExitAddress.NotCheckable -> proven = true
+                        is ExitAddress.NotCheckable -> {
+                            // An isolated profile has no backup route. On Android the app's own
+                            // HTTP traffic bypasses its VPN, so wait for an authenticated peer reply.
+                            proven = !isolatedCarrier || connection.traffic.value.transports.any {
+                                it.name == primary?.cliName && it.connected && it.heard && it.pingMs >= 0
+                            }
+                            if (!proven) connection.pingTransports(primary?.cliName.orEmpty())
+                        }
                         is ExitAddress.Unavailable -> {
                             lastProblem = address.reason
                             delay(retryMs)
@@ -92,6 +104,7 @@ class NodeVerifier(
                 }
                 if (!proven) delay(pollMs)
             }
+            if (isolatedCarrier) return Result(ip, primaryUp = true)
             // Traffic may have gone through the direct backup: give the main transport the rest of the time.
             fun primaryLive() = primary == null || connection.traffic.value.activeTransport == primary.cliName
             if (primary != null) stage = "Жду канал через ${primary.shortLabel}…"
@@ -101,6 +114,7 @@ class NodeVerifier(
             }
             return Result(ip, primaryLive())
         } catch (e: CancellationException) {
+            if (connection.state.value.profile?.id == candidate.id && connection.state.value.isActive) connection.disconnect()
             throw e
         } catch (e: Exception) {
             val state = connection.state.value

@@ -118,6 +118,16 @@ class Accounts(
         }
         require(Regex("^[a-z0-9-]{1,64}$").matches(fileName)) { "Неверное имя документа" }
         val session = validSession(kind) ?: signIn(kind, inDialog)
+        return try {
+            makeDocument(doc, fileName, inDialog, session)
+        } catch (e: AccountException) {
+            if (doc != DocumentKind.TelemostConference || !e.expired) throw e
+            makeDocument(doc, fileName, inDialog, signIn(kind, inDialog))
+        }
+    }
+
+    private suspend fun makeDocument(doc: DocumentKind, fileName: String, inDialog: Boolean, session: AccountSession): String {
+        val kind = doc.account
         val maker = DocumentMaker.of(doc)
         set(kind, AuthStatus.Busy("Открываю ${maker.place}…"))
         _signingIn.value = kind.takeIf { inDialog }
@@ -127,10 +137,7 @@ class Accounts(
             while (true) {
                 if (browser.closed) throw AccountException("Создание документа отменено", cancelled = true)
                 if (now() > deadline) {
-                    throw AccountException(
-                        if (maker.hint != null) "${maker.place}: за ${maker.timeoutMs / 60_000} минут ${doc.label} так и не создали"
-                        else "${maker.place} не открылся за ${maker.timeoutMs / 60_000} минуты",
-                    )
+                    throw AccountException("${maker.place} не открылся за ${maker.timeoutMs / 60_000} минуты")
                 }
                 val url = browser.url
                 if (maker.signInPages.any { it in url }) {
@@ -138,13 +145,13 @@ class Accounts(
                     throw AccountException("Вход в ${kind.label} истёк — войдите заново", expired = true)
                 }
                 if (!browser.loading && url.startsWith(maker.readyUrl)) {
-                    set(kind, AuthStatus.Busy(maker.hint ?: "Создаю документ: ${maker.place}…"))
+                    set(kind, AuthStatus.Busy("Создаю ${doc.label}: ${maker.place}…"))
                     val raw = runCatching { browser.evaluate(maker.script(fileName)) }.getOrNull()
                     val result = raw?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
                     when (result?.get("state")?.jsonPrimitive?.content) {
                         "done" -> {
                             val doc = result["url"]?.jsonPrimitive?.content?.let(maker.clean)
-                                ?: throw AccountException("${kind.label} вернул неожиданную ссылку на документ")
+                                ?: throw AccountException("${maker.place} вернул неожиданную ссылку")
                             // The service may have refreshed the session while the page was open.
                             val fresh = runCatching { browser.cookies(kind) }.getOrDefault(emptyMap())
                                 .takeIf { AccountCookies.signedIn(kind, it) } ?: session.cookies
@@ -153,8 +160,12 @@ class Accounts(
                             set(kind, AuthStatus.SignedIn(session.login, t))
                             return doc
                         }
+                        "expired" -> {
+                            markExpired(kind)
+                            throw AccountException("Вход в ${kind.label} истёк — войдите заново", expired = true)
+                        }
                         "fail" -> throw AccountException(
-                            "Не получилось создать документ: " + (result["error"]?.jsonPrimitive?.content ?: "ошибка сервиса ${kind.label}"),
+                            "Не получилось создать ${doc.label}: " + (result["error"]?.jsonPrimitive?.content ?: "ошибка сервиса ${kind.label}"),
                         )
                         else -> Unit // the page is still loading its data
                     }
@@ -254,8 +265,6 @@ internal class DocumentMaker(
     val signInPages: List<String>,
     val script: (String) -> String,
     val clean: (String) -> String?,
-    /** Said while [script] waits, when the person makes it on the page themselves (a Telemost conference). */
-    val hint: String? = null,
     val timeoutMs: Long = 2 * 60 * 1000L,
 ) {
     companion object {
@@ -276,7 +285,6 @@ internal class DocumentMaker(
             DocumentKind.TelemostConference -> DocumentMaker(
                 "Телемост", YandexTelemost.SITE, YandexTelemost.SITE,
                 listOf("passport.yandex"), YandexTelemost::script, YandexTelemost::clean,
-                hint = YandexTelemost.HINT, timeoutMs = 10 * 60 * 1000L,
             )
         }
     }

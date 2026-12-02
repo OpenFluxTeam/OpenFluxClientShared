@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import io.openflux.app.nav.Dest
 import io.openflux.desktop.model.Profile
 import io.openflux.desktop.model.ProfileSource
+import io.openflux.desktop.model.managed
 import io.openflux.desktop.model.ShareConfig
 import io.openflux.desktop.model.ShareLinkCodec
 import io.openflux.desktop.model.SubStatus
@@ -53,6 +54,23 @@ class AddKeyModel(private val container: AppContainer, private val scope: Corout
     private var source = ProfileSource.Link
     private var job: Job? = null
 
+    fun existingProfile(config: ShareConfig, profiles: List<Profile> = container.profiles.profiles.value): Profile? {
+        val imported = runCatching { Profile.fromShare(config, "", 0, ProfileSource.Link) }.getOrNull() ?: return null
+        return profiles.firstOrNull {
+            !it.managed && it.stream == imported.stream && it.session == imported.session && it.secret == imported.secret &&
+                ((it.context.isNotEmpty() && it.context == imported.context && it.secret.isNotEmpty()) ||
+                    it.carriers.map { carrier -> carrier.type to carrier.value.trim() } ==
+                    imported.carriers.map { carrier -> carrier.type to carrier.value.trim() })
+        }
+    }
+
+    fun canUpdate(config: ShareConfig, existing: Profile): Boolean {
+        if (existing.source != ProfileSource.Link && existing.source != ProfileSource.Qr) return false
+        val imported = runCatching { Profile.fromShare(config, "", 0, ProfileSource.Link) }.getOrNull() ?: return false
+        return existing.carriers.map { Triple(it.type, it.value.trim(), it.priority) } !=
+            imported.carriers.map { Triple(it.type, it.value.trim(), it.priority) } || existing.codec != imported.codec
+    }
+
     init {
         container.pendingKey.value?.let { onText(it) }
         container.pendingKey.value = null
@@ -80,7 +98,7 @@ class AddKeyModel(private val container: AppContainer, private val scope: Corout
         job = scope.launch {
             delay(250) // typing, not pasting: wait for the end of it
             result = try {
-                KeyResult.Profile(container.shareCodec.decode(t), t)
+                readProfileLink(t)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -103,7 +121,7 @@ class AddKeyModel(private val container: AppContainer, private val scope: Corout
                 when {
                     OpenFluxBot.looksLike(t) -> KeyResult.Bot(t, container.botApi.resolve(OpenFluxBot.connectToken(t)!!))
                     SubscriptionInvite.looksLike(t) -> KeyResult.Subscription(container.subscription.previewKey(t))
-                    else -> KeyResult.Profile(container.shareCodec.decode(t), t)
+                    else -> readProfileLink(t)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -121,6 +139,14 @@ class AddKeyModel(private val container: AppContainer, private val scope: Corout
         val clip = container.platform.clipboardText().orEmpty().trim()
         if (clip.isEmpty()) { text = ""; result = KeyResult.Invalid("В буфере обмена пусто"); return }
         onText(clip)
+    }
+
+    private suspend fun readProfileLink(text: String): KeyResult.Profile {
+        val config = container.shareCodec.decode(text)
+        if (config.transports.isEmpty() || config.transports.any { io.openflux.desktop.model.TransportType.fromCli(it.type) == null }) {
+            throw IllegalArgumentException("Ссылка не содержит поддерживаемых OpenFlux транспортов")
+        }
+        return KeyResult.Profile(config, text)
     }
 
     fun fromFile() {
@@ -149,11 +175,18 @@ class AddKeyModel(private val container: AppContainer, private val scope: Corout
     }
 
     /** Adds what was read; where to go next (the new profile, or the subscription), or null. */
-    fun add(): Dest? = when (val r = result) {
+    fun add(connect: Boolean = false, update: Boolean = false): Dest? = when (val r = result) {
         is KeyResult.Profile -> {
-            val p = Profile.fromShare(r.config, container.profiles.newId(), container.platform.now(), source)
-            container.profiles.upsert(p)
-            container.settings.update { it.copy(selectedProfileId = p.id) }
+            val existing = existingProfile(r.config)
+            val p = when {
+                existing == null -> Profile.fromShare(r.config, container.profiles.newId(), container.platform.now(), source)
+                update && canUpdate(r.config, existing) -> Profile.fromShare(r.config, existing.id, existing.createdAt, existing.source)
+                    .copy(name = existing.name, icon = existing.icon, routingMode = existing.routingMode)
+                else -> existing
+            }
+            if (p != existing) container.profiles.upsert(p)
+            if (connect) io.openflux.app.shell.connectAsClient(container, p)
+            else container.settings.update { it.copy(selectedProfileId = p.id) }
             Dest.Profile(p.id)
         }
         is KeyResult.Bot, is KeyResult.Subscription -> buildExtras?.addKey(this, r)

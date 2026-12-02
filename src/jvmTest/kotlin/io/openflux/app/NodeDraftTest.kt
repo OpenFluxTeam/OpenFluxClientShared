@@ -64,7 +64,8 @@ class NodeDraftTest {
     fun problemsAreNamedOneAtATime() {
         assertEquals("Нужна ссылка на документ Яндекса вида https://docs.yandex.ru/edit/d/…", NodeDraft(volga = true, yandexDoc = "x").problem())
         assertEquals("Нужна публичная ссылка Mail.ru вида https://cloud.mail.ru/public/…/…", NodeDraft(mailru = true, mailruLink = "x").problem())
-        assertEquals("Нужна ссылка на доску вида https://boards.yandex.ru/whiteboard/?hash=…", NodeDraft(board = true, boardLink = "").problem())
+        assertEquals("Нужна ссылка на доску вида https://boards.yandex.ru/whiteboard/?hash=…", NodeDraft(board = true, boardLink = "invalid").problem())
+        assertNull(NodeDraft(board = true).problem())
         assertNull(NodeDraft(volga = true, yandexDoc = " $doc?x=1 ").problem(), "cleaned like the old wizard")
         assertNull(NodeDraft(cups = true).problem(), "rooms are made when applied")
     }

@@ -6,6 +6,7 @@ import io.openflux.desktop.model.AccountKind
 import io.openflux.desktop.model.AccountSession
 import io.openflux.desktop.model.AuthStatus
 import io.openflux.desktop.model.MailruCloud
+import io.openflux.desktop.model.YandexTelemost
 import io.openflux.desktop.service.AccountBrowser
 import io.openflux.desktop.service.AccountException
 import io.openflux.desktop.service.AccountRepository
@@ -169,6 +170,30 @@ class AccountsTest {
         testAccounts(this, browser = browser).createDocument(AccountKind.Yandex, "d")
         assertEquals(listOf(AccountKind.Yandex.signInUrl, AccountKind.Yandex.homeUrl), browser.opened.map { it.first })
         assertEquals(login, browser.opened[1].second)
+    }
+
+    @Test
+    fun telemostRenewsRejectedSessionAndCreatesConference() = runTest {
+        val newLogin = login + ("Session_id" to "new")
+        val repo = MemoryAccounts().apply { save(AccountSession(AccountKind.Yandex, "ivan", login, 1, 1)) }
+        val conference = "https://telemost.yandex.ru/j/88936358186517"
+        val browser = FakeBrowser().apply {
+            onOpen = { address ->
+                if (address == AccountKind.Yandex.signInUrl) {
+                    url = "https://disk.yandex.ru/client/disk"
+                    jar = newLogin
+                }
+            }
+            script = {
+                if (jar == login) """{"state":"expired"}""" else """{"state":"done","url":"$conference"}"""
+            }
+        }
+        val a = testAccounts(this, repo, browser)
+
+        assertEquals(conference, a.createDocument(DocumentKind.TelemostConference, "meeting"))
+        assertEquals(listOf(YandexTelemost.SITE, AccountKind.Yandex.signInUrl, YandexTelemost.SITE), browser.opened.map { it.first })
+        assertEquals(newLogin, a.validSession(AccountKind.Yandex)?.cookies)
+        assertTrue(browser.closed)
     }
 
     @Test

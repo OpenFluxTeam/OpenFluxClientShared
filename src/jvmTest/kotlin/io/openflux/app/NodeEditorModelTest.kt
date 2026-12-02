@@ -1,5 +1,7 @@
 package io.openflux.app
 
+import io.openflux.desktop.FakeBrowser
+import io.openflux.desktop.testAccounts
 import io.openflux.app.nav.Dest
 import io.openflux.app.servers.NodeEditorModel
 import io.openflux.app.servers.NodeVerifier
@@ -16,6 +18,7 @@ import io.openflux.desktop.model.InstalledScript
 import io.openflux.desktop.model.ScriptParam
 import io.openflux.desktop.model.ScriptSettingsCodec
 import io.openflux.desktop.model.TransportType
+import io.openflux.desktop.model.YandexTelemost
 import io.openflux.app.servers.NodeScript
 import io.openflux.desktop.service.InMemoryScriptRepository
 import io.openflux.desktop.service.ScriptRepository
@@ -42,7 +45,11 @@ class NodeEditorModelTest {
         override fun packageBytes(id: String) = bytes[id]?.let { it to ByteArray(0) }
     }
     private val scripts = Scripts()
-    private val c: AppContainer = testContainer(node = fake, connection = conn, scripts = scripts)
+    private val browser = FakeBrowser()
+    private val c: AppContainer = testContainer(
+        node = fake, connection = conn, scripts = scripts,
+        accounts = testAccounts(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), browser = browser),
+    )
     private val authorKey = "ab".repeat(32)
 
     private fun installScript(id: String, file: String = "$id.flux") {
@@ -86,6 +93,60 @@ class NodeEditorModelTest {
         assertTrue(conn.state.value is ConnectionState.Connected, "the check connected through it")
     }
 
+    @Test
+    fun installCreatesTelemostAfterSignInAndUsesTheReturnedLink() = runTest {
+        val conference = "https://telemost.yandex.ru/j/88936358186517"
+        browser.onOpen = { address ->
+            if (address == AccountKind.Yandex.signInUrl) {
+                url = "https://disk.yandex.ru/client/disk"
+                jar = mapOf("Session_id" to "test-session")
+            }
+        }
+        browser.script = { """{"state":"done","url":"$conference?source=telemost"}""" }
+        val m = editor()
+        m.edit { it.copy(telemost = true) }
+
+        m.install(); advanceUntilIdle()
+
+        assertNull(m.error)
+        assertEquals(listOf(AccountKind.Yandex.signInUrl, YandexTelemost.SITE), browser.opened.map { it.first })
+        assertEquals(listOf(NodeTransport("telemost", conference)), server.channels.values.single().transports)
+        assertTrue(c.profiles.profiles.value.single().carriers.any { it.type == TransportType.TELEMOST && it.value == conference })
+        assertTrue(fake.cookiesSent.isEmpty())
+    }
+
+    @Test
+    fun applyingTelemostCanBeCancelledAndRetried() = runTest {
+        val ch = installedNode()
+        val m = editor(ch.id)
+        m.load(); advanceUntilIdle()
+        browser.onOpen = { close() }
+        m.edit { it.copy(telemost = true) }
+
+        assertNull(m.applyProblem)
+        m.apply(); advanceUntilIdle()
+
+        assertEquals(listOf(AccountKind.Yandex.signInUrl), browser.opened.map { it.first })
+        assertEquals(ch, server.channels.getValue(ch.id))
+        assertTrue(m.draft.needsTelemostConference)
+        assertNull(m.error)
+
+        val conference = "https://telemost.yandex.ru/j/88936358186517"
+        browser.onOpen = { address ->
+            if (address == AccountKind.Yandex.signInUrl) {
+                url = "https://disk.yandex.ru/client/disk"
+                jar = mapOf("Session_id" to "test-session")
+            }
+        }
+        browser.script = { """{"state":"done","url":"$conference"}""" }
+        m.apply(); advanceUntilIdle()
+
+        assertNull(m.error)
+        assertEquals(listOf(NodeTransport("vyandex", doc), NodeTransport("telemost", conference)), server.channels.getValue(ch.id).transports)
+        assertEquals(conference, m.draft.telemostLink)
+        assertTrue(fake.cookiesSent.isEmpty())
+    }
+
     /** Telemost and Avito go as they are (Avito's rooms made first); a script goes with this device's package. */
     @Test
     fun aNodeWithEveryKindOfTransport() = runTest {
@@ -102,6 +163,7 @@ class NodeEditorModelTest {
         val made = server.channels.values.single()
         assertEquals(listOf("telemost", "avito", "script"), made.transports.map { it.type })
         assertEquals("https://telemost.yandex.ru/j/88936358186517", made.transports[0].url)
+        assertTrue(browser.opened.isEmpty(), "an existing conference is reused")
         assertEquals("avito-rooms", made.transports[1].url, "rooms made before the install")
         val s = made.transports[2]
         assertEquals("mtslink", s.script)
@@ -317,6 +379,69 @@ class NodeEditorModelTest {
         m.signInConsent.accept(); advanceUntilIdle()
         assertNull(m.error)
         assertEquals(listOf("Session_id=s; yandex_login=ivan"), fake.cookiesSent)
+    }
+
+    @Test
+    fun selectedYandexTransportsShareOneAutomaticallyCreatedDocument() = runTest {
+        val m = editor()
+        m.edit { it.copy(volga = true, yandexDocs = true) }
+        m.install(); advanceUntilIdle()
+
+        assertEquals(doc, m.draft.yandexDoc)
+        assertEquals(AccountKind.Yandex, m.signInConsent.asking?.kind)
+        assertTrue(server.channels.isEmpty())
+        m.signInConsent.accept(); advanceUntilIdle()
+
+        assertEquals(listOf(NodeTransport("vyandex", doc), NodeTransport("yandex", doc)), server.channels.values.single().transports)
+    }
+
+    @Test
+    fun aPartialInvitationContainsOnlyCheckedCarriersAndKeepsTheNodeContext() = runTest {
+        val ch = installedNode().let { it.copy(transports = it.transports + NodeTransport("cupsonline", "rooms")) }
+        server.channels[ch.id] = ch
+        val model = editor(ch.id)
+        model.load(); advanceUntilIdle()
+        conn.onConnect = { profile, mode ->
+            assertEquals(1, profile.carriers.size, "each check must use just one route")
+            if (profile.transport == TransportType.CUPSONLINE) ConnectionState.Failed(profile, "комната недоступна")
+            else ConnectionState.Connected(profile, mode!!, 0)
+        }
+
+        model.checkConnectionLink(); advanceUntilIdle()
+        assertEquals(listOf("vyandex"), model.connectionLinkCheck?.passed?.map { it.type })
+        model.deliverConnectionLink(share = false); advanceUntilIdle()
+
+        val invitation = c.shareCodec.decode(c.platform.clipboardText()!!)
+        assertEquals(listOf("vyandex"), invitation.transports.map { it.type })
+        assertEquals(ch.context, invitation.context)
+    }
+
+    @Test
+    fun telemostRetryAfterReopeningUsesTheSameRequestId() = runTest {
+        browser.onOpen = { address ->
+            if (address == AccountKind.Yandex.signInUrl) {
+                url = "https://disk.yandex.ru/client/disk"
+                jar = mapOf("Session_id" to "test-session")
+            }
+        }
+        browser.script = { """{"state":"fail","error":"связь прервалась"}""" }
+        val first = editor()
+        first.edit { it.copy(telemost = true) }
+        first.install(); advanceUntilIdle()
+        val requestId = first.draft.telemostRequestId
+        assertTrue(requestId.isNotBlank())
+        assertTrue(server.channels.isEmpty())
+
+        val restored = editor()
+        assertEquals(requestId, restored.draft.telemostRequestId)
+        assertTrue(restored.draft.needsTelemostConference)
+        browser.script = { script ->
+            assertTrue(requestId in script)
+            """{"state":"done","url":"https://telemost.yandex.ru/j/88936358186517"}"""
+        }
+        restored.install(); advanceUntilIdle()
+        assertNull(restored.error)
+        assertEquals(listOf(NodeTransport("telemost", "https://telemost.yandex.ru/j/88936358186517")), server.channels.values.single().transports)
     }
 
     @Test

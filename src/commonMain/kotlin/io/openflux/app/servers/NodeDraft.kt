@@ -8,6 +8,7 @@ import io.openflux.desktop.model.NodeTransports
 import io.openflux.desktop.model.NodeWizardException
 import io.openflux.desktop.model.ScriptSettingsCodec
 import io.openflux.desktop.model.TransportType
+import kotlinx.serialization.Serializable
 
 /**
  * What the person chose for a node: its name (kept on this device), the transports besides direct (which every
@@ -19,8 +20,10 @@ import io.openflux.desktop.model.TransportType
  * JS transports are the packages installed on this device ([NodeScript]); the app sends each package to the node.
  */
 /** A JS transport on the node: the installed package [id], the value of its primary parameter and its other settings. */
+@Serializable
 data class NodeScript(val id: String, val value: String = "", val settings: Map<String, String> = emptyMap())
 
+@Serializable
 data class NodeDraft(
     val name: String = "",
     val volga: Boolean = false,
@@ -39,15 +42,22 @@ data class NodeDraft(
     val scripts: List<NodeScript> = emptyList(),
     val mode: NodeMode = NodeMode.L4,
     val autoUpdate: Boolean = true,
+    val telemostRequestId: String = "",
 ) {
     val needsYandexDoc: Boolean get() = volga || yandexDocs
+    val needsNewYandexDoc: Boolean get() = needsYandexDoc && yandexDoc.isBlank()
+    val needsMailruDocument: Boolean get() = mailru && mailruLink.isBlank()
+    val needsBoard: Boolean get() = board && boardLink.isBlank()
+    val needsTelemostConference: Boolean get() = telemost && telemostLink.isBlank()
+    val needsProvisioning: Boolean get() = needsNewYandexDoc || needsMailruDocument || needsBoard ||
+        needsTelemostConference || (cups && cupsRooms.isBlank()) || (avito && avitoRooms.isBlank())
 
     /** The first thing to fix before applying, in the words the screen shows; null when the draft is fine. */
     fun problem(): String? = when {
-        needsYandexDoc && NodeDocuments.clean(yandexDoc) == null -> "Нужна ссылка на документ Яндекса вида https://docs.yandex.ru/edit/d/…"
-        mailru && NodeTransports.cleanMailru(mailruLink) == null -> "Нужна публичная ссылка Mail.ru вида https://cloud.mail.ru/public/…/…"
-        board && NodeTransports.cleanBoard(boardLink) == null -> "Нужна ссылка на доску вида https://boards.yandex.ru/whiteboard/?hash=…"
-        telemost && NodeTransports.cleanTelemost(telemostLink) == null -> "Нужна ссылка на конференцию Телемоста вида https://telemost.yandex.ru/j/…"
+        needsYandexDoc && !needsNewYandexDoc && NodeDocuments.clean(yandexDoc) == null -> "Нужна ссылка на документ Яндекса вида https://docs.yandex.ru/edit/d/…"
+        mailru && !needsMailruDocument && NodeTransports.cleanMailru(mailruLink) == null -> "Нужна публичная ссылка Mail.ru вида https://cloud.mail.ru/public/…/…"
+        board && !needsBoard && NodeTransports.cleanBoard(boardLink) == null -> "Нужна ссылка на доску вида https://boards.yandex.ru/whiteboard/?hash=…"
+        telemost && !needsTelemostConference && NodeTransports.cleanTelemost(telemostLink) == null -> "Нужна ссылка на конференцию Телемоста вида https://telemost.yandex.ru/j/…"
         else -> scripts.firstNotNullOfOrNull { s -> NodeTransports.scriptValueProblem(s.value)?.let { "JS-транспорт ${s.id}: параметр $it" } }
     }
 
@@ -67,13 +77,19 @@ data class NodeDraft(
     /** The transports in priority order (the first is the main one), cleaned; direct is not listed. */
     fun toTransports(): List<NodeTransport> {
         problem()?.let { throw NodeWizardException(it) }
+        if (needsNewYandexDoc || needsMailruDocument || needsBoard || needsTelemostConference) {
+            throw NodeWizardException("Сначала настройте выбранные транспорты")
+        }
         val doc = NodeDocuments.clean(yandexDoc).orEmpty()
         return buildList {
             if (volga) add(NodeTransport(TransportType.VYANDEX.cliName, doc))
             if (yandexDocs) add(NodeTransport(TransportType.YANDEX.cliName, doc))
             if (mailru) add(NodeTransport(TransportType.MAILRU.cliName, NodeTransports.cleanMailru(mailruLink)!!))
             if (board) add(NodeTransport(TransportType.BOARDS.cliName, NodeTransports.cleanBoard(boardLink)!!))
-            if (telemost) add(NodeTransport(TransportType.TELEMOST.cliName, NodeTransports.cleanTelemost(telemostLink)!!))
+            if (telemost) {
+                val url = NodeTransports.cleanTelemost(telemostLink) ?: throw NodeWizardException("Сначала создайте конференцию Телемоста")
+                add(NodeTransport(TransportType.TELEMOST.cliName, url))
+            }
             if (avito) add(NodeTransport(TransportType.AVITO.cliName, avitoRooms))
             if (cups) add(NodeTransport(TransportType.CUPSONLINE.cliName, cupsRooms))
             // The package, the key and the settings line come from this device's install (NodeEditorModel).

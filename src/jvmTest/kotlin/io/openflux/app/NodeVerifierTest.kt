@@ -10,6 +10,7 @@ import io.openflux.desktop.model.NodeWizardException
 import io.openflux.desktop.model.Profile
 import io.openflux.desktop.model.TrafficStats
 import io.openflux.desktop.model.TransportType
+import io.openflux.desktop.model.TransportMetrics
 import io.openflux.desktop.service.ConnectionService
 import io.openflux.app.platform.BrowserPage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +76,26 @@ class NodeVerifierTest {
         conn.address = { ExitAddress.NotCheckable("в режиме VPN видно в браузере") }
         val r = verifier().verify(profile, setOf("203.0.113.7"), null)
         assertEquals(null, r.ip)
+    }
+
+    @Test
+    fun anIsolatedTelemostCheckCannotPassOnDirectTelemetry() = runTest {
+        conn.address = { ExitAddress.NotCheckable("VPN") }
+        conn.traffic.value = TrafficStats(
+            activeTransport = "direct",
+            transports = listOf(TransportMetrics("direct", connected = true, heard = true, pingMs = 20)),
+        )
+        val candidate = profile.copy(transport = TransportType.TELEMOST)
+        assertFailsWith<NodeWizardException> {
+            verifier().verify(candidate, emptySet(), TransportType.TELEMOST, isolatedCarrier = true)
+        }
+        assertEquals(ConnectionState.Idle, conn.state.value)
+
+        conn.traffic.value = TrafficStats(
+            activeTransport = "telemost",
+            transports = listOf(TransportMetrics("telemost", connected = true, heard = true, pingMs = 65)),
+        )
+        assertTrue(verifier().verify(candidate, emptySet(), TransportType.TELEMOST, isolatedCarrier = true).primaryUp)
     }
 
     @Test

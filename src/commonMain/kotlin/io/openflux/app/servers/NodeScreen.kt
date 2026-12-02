@@ -21,9 +21,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import io.openflux.app.components.Banner
 import io.openflux.app.components.ChangesBar
 import io.openflux.app.components.Collapsible
@@ -49,6 +51,7 @@ import io.openflux.app.nav.Dest
 import io.openflux.app.shell.LocalNavigator
 import io.openflux.app.shell.LocalServerLink
 import io.openflux.app.shell.rememberScreenModel
+import io.openflux.app.text.Fmt
 import io.openflux.app.theme.AppTheme
 import io.openflux.desktop.model.InstalledScript
 import io.openflux.desktop.model.NodeMode
@@ -58,7 +61,6 @@ import io.openflux.desktop.model.isActive
 import io.openflux.desktop.model.profile
 import io.openflux.desktop.service.LocalAppContainer
 import io.openflux.app.platform.PlatformBackHandler
-import kotlinx.coroutines.launch
 
 /** An installed node (spec 5.3). */
 @Composable
@@ -75,10 +77,8 @@ fun NodeScreen(dest: Dest.Node) {
 fun NewNodeScreen(dest: Dest.NewNode) {
     val container = LocalAppContainer.current
     val link = LocalServerLink.current
-    val navigator = LocalNavigator.current
     val m = rememberScreenModel { NodeEditorModel(container, link, dest.server, null, it) }
-    LaunchedEffect(m) { if (dest.quick && m.busy == null && m.verifyFailed == null && m.done == null) m.install() }
-    LaunchedEffect(m.done) { m.done?.let { navigator.replaceTop(it) } }
+    LaunchedEffect(m) { if (dest.quick && !m.hasUnsaved && m.busy == null && m.verifyFailed == null && m.done == null) m.install() }
     NodeEditor(m, dest.server)
 }
 
@@ -88,7 +88,6 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
     val navigator = LocalNavigator.current
     val link = LocalServerLink.current
     val toaster = LocalToaster.current
-    val scope = rememberCoroutineScope()
     val settings by container.settings.settings.collectAsState()
     // JS transports are an experimental feature: offered while it is on (a node that already runs some shows them anyway).
     val allScripts by container.scripts.scripts.collectAsState()
@@ -100,6 +99,9 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
     val info = m.installed
     val d = m.draft
     val busy = m.busy
+    LaunchedEffect(m.connectionLinkCheckPending, busy) {
+        if (m.connectionLinkCheckPending && busy == null) m.checkConnectionLink()
+    }
     val leave: () -> Unit = { if (m.hasUnsaved) leaveAsk = true else navigator.back() }
     PlatformBackHandler(enabled = m.hasUnsaved) { leaveAsk = true }
     LaunchedEffect(m.notice) { m.notice?.let { toaster.show(it); m.clearNotice() } }
@@ -125,10 +127,13 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
             }
         },
         bottomBar = {
-            if (m.creating) {
+            if (m.creating || m.verifyFailed != null) {
                 Column(Modifier.fillMaxWidth().padding(AppTheme.spacing.page), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
                     when {
-                        busy != null -> ProgressLine(busy, onDetails = { navigator.open(Dest.Logs) })
+                        busy != null -> {
+                            ProgressLine(busy, onDetails = { navigator.open(Dest.Logs) })
+                            if (m.preparingTransports) TextAction("Отменить подготовку", m::cancelPreparation)
+                        }
                         m.verifyFailed != null -> {
                             Banner(m.verifyFailed!!, Tone.Danger, action = "Повторить", onAction = m::retryVerify)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
@@ -138,12 +143,23 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
                         }
                         else -> {
                             (m.error ?: d.problem())?.let { Text(it, style = AppTheme.type.bodySmall, color = if (m.error != null) AppTheme.colors.danger else AppTheme.colors.warning) }
-                            PrimaryButton("Установить", m::install, Modifier.fillMaxWidth(), enabled = d.problem() == null)
+                            PrimaryButton(
+                                if (d.hasTransport) "Настроить транспорты" else "Установить",
+                                m::install, Modifier.fillMaxWidth(), enabled = d.problem() == null,
+                            )
                         }
                     }
                 }
+            } else if (m.preparingTransports && busy != null) {
+                Column(Modifier.fillMaxWidth().padding(AppTheme.spacing.page)) {
+                    ProgressLine(busy)
+                    TextAction("Отменить подготовку", m::cancelPreparation)
+                }
             } else {
-                ChangesBar(m.changes, busy, m.applyProblem, m.error, m::discard, m::apply)
+                ChangesBar(
+                    m.changes, busy, m.applyProblem, m.error, m::discard, m::apply,
+                    applyLabel = if (d.needsProvisioning) "Настроить транспорты" else "Применить",
+                )
             }
         },
     ) {
@@ -167,10 +183,8 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.s), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
                 if (through) SecondaryButton("Отключить", { container.connection.disconnect() }, leading = Icons.Rounded.Stop)
                 else SecondaryButton("Подключить себе", m::connectHere, leading = Icons.Rounded.PlayArrow, enabled = busy == null)
-                SecondaryButton("Поделиться", {
-                    scope.launch { runCatching { m.adopt() }.onSuccess { navigator.open(Dest.Give(it.id)) }.onFailure { toaster.show(it.message ?: "Не получилось") } }
-                }, leading = Icons.Rounded.Share, enabled = busy == null)
             }
+            ConnectionLinkSection(m, shareSupported = container.platform.shareSupported)
         } else if (!m.creating) {
             busy?.let { ProgressLine(it) }
             m.error?.let { Banner(it, Tone.Danger, action = "Повторить", onAction = m::load) }
@@ -181,8 +195,8 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
         if (m.creating) Text("На сервере ${m.serverHost}", style = AppTheme.type.body, color = AppTheme.colors.textSecondary)
         val editable = busy == null
         Section("Транспорты") {
-            Toggle(TransportType.VYANDEX.title, d.volga, { on -> m.edit { it.copy(volga = on) } }, enabled = editable)
-            Toggle(TransportType.YANDEX.title, d.yandexDocs, { on -> m.edit { it.copy(yandexDocs = on) } }, enabled = editable)
+            Toggle(TransportType.VYANDEX.title, d.volga, { on -> m.edit { it.copy(volga = on) } }, subtitle = if (d.volga && d.needsNewYandexDoc) "Автоматически через аккаунт Яндекса" else null, enabled = editable)
+            Toggle(TransportType.YANDEX.title, d.yandexDocs, { on -> m.edit { it.copy(yandexDocs = on) } }, subtitle = if (d.yandexDocs && d.needsNewYandexDoc) "Общий документ с vYandex" else null, enabled = editable)
             if (d.needsYandexDoc) {
                 LinkRow(
                     value = d.yandexDoc,
@@ -194,7 +208,7 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
                     },
                 )
             }
-            Toggle(TransportType.MAILRU.title, d.mailru, { on -> m.edit { it.copy(mailru = on) } }, enabled = editable)
+            Toggle(TransportType.MAILRU.title, d.mailru, { on -> m.edit { it.copy(mailru = on) } }, subtitle = if (d.needsMailruDocument) "Автоматически через аккаунт Mail.ru" else null, enabled = editable)
             if (d.mailru) {
                 LinkRow(d.mailruLink, { v -> m.edit { it.copy(mailruLink = v) } }, "Публичная ссылка Mail.ru") {
                     TextAction("Создать в Облаке Mail.ru", m::createMailruDocument, enabled = editable)
@@ -206,10 +220,13 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
                     TextAction("Создать доску", m::createBoard, enabled = editable)
                 }
             }
-            Toggle(TransportType.TELEMOST.title, d.telemost, { on -> m.edit { it.copy(telemost = on) } }, enabled = editable)
+            Toggle(
+                TransportType.TELEMOST.title, d.telemost, { on -> m.edit { it.copy(telemost = on) } },
+                subtitle = if (d.needsTelemostConference) "Конференция создастся после входа в Яндекс" else null, enabled = editable,
+            )
             if (d.telemost) {
                 LinkRow(d.telemostLink, { v -> m.edit { it.copy(telemostLink = v) } }, "Ссылка на конференцию") {
-                    TextAction("Создать в Телемосте", m::createTelemost, enabled = editable)
+                    TextAction("Создать конференцию", m::createTelemost, enabled = editable)
                 }
             }
             Toggle(
@@ -297,12 +314,63 @@ private fun NodeEditor(m: NodeEditorModel, serverId: String) {
     }
 }
 
+@Composable
+private fun ConnectionLinkSection(m: NodeEditorModel, shareSupported: Boolean) {
+    val platform = LocalAppContainer.current.platform
+    val proof = m.connectionLinkCheck
+    val enabled = m.busy == null && !m.hasUnsaved
+    var pendingShare by remember(proof) { mutableStateOf<Boolean?>(null) }
+    val live = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    Section("Ссылка для подключения") {
+        when {
+            m.checkingConnectionLink -> {
+                Text(m.connectionLinkProgress ?: "Проверяю транспорты…", modifier = live)
+                TextAction("Остановить проверку", m::stopWaiting)
+            }
+            proof == null -> TextAction("Проверить транспорты", m::checkConnectionLink, enabled = enabled)
+            else -> {
+                Text("Проверено ${proof.passed.size} из ${proof.checks.size} · ${Fmt.clock(proof.checkedAt, platform.utcOffsetSeconds)}", modifier = live)
+                for (check in proof.checks) {
+                    val status = if (check.passed) "Проверен" else "Не прошёл проверку"
+                    ValueRow(TransportType.carrierLabel(check.carrier.type), listOfNotNull(status, check.pingMs?.let { "$it мс" }).joinToString(" · "))
+                }
+                if (proof.passed.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
+                        SecondaryButton(
+                            if (proof.partial) "Скопировать ссылку с рабочими транспортами" else "Скопировать ссылку для подключения",
+                            { if (proof.partial) pendingShare = false else m.deliverConnectionLink(share = false) },
+                            enabled = enabled,
+                        )
+                        if (shareSupported) SecondaryButton(
+                            "Поделиться", { if (proof.partial) pendingShare = true else m.deliverConnectionLink(share = true) },
+                            leading = Icons.Rounded.Share, enabled = enabled,
+                        )
+                    }
+                }
+                TextAction("Повторить проверку", m::checkConnectionLink, enabled = enabled)
+            }
+        }
+    }
+    val share = pendingShare
+    if (share != null && proof != null) {
+        ConfirmDialog(
+            title = "Поделиться рабочими транспортами?",
+            text = proof.passed.joinToString(", ") { TransportType.carrierLabel(it.type) },
+            confirm = if (share) "Поделиться" else "Скопировать",
+            onConfirm = { pendingShare = null; m.deliverConnectionLink(share) },
+            onDismiss = { pendingShare = null },
+        )
+    }
+}
+
 /** A transport's link field under its switch, with what can be done about it. */
 @Composable
 private fun LinkRow(value: String, onValue: (String) -> Unit, label: String, actions: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = AppTheme.spacing.l, vertical = AppTheme.spacing.s)) {
-        Field(value, onValue, label, mono = true)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs)) { actions() }
+        Collapsible(if (value.isBlank()) "Использовать существующую ссылку или код" else label) {
+            Field(value, onValue, label, mono = true)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs)) { actions() }
+        }
     }
 }
 
