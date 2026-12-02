@@ -36,6 +36,24 @@ val ConnectionState.isActive: Boolean
     get() = this is ConnectionState.Connecting || this is ConnectionState.Connected ||
         this is ConnectionState.Reconnecting
 
+/** Live telemetry for a single Session carrier. */
+data class TransportMetrics(
+    val name: String,
+    val type: String = "",
+    val connected: Boolean = false,
+    val heard: Boolean = false,
+    val active: Boolean = false,
+    val pingMs: Long = -1,
+    val rxBytesPerSec: Long = 0,
+    val txBytesPerSec: Long = 0,
+    val bytesIn: Long = 0,
+    val bytesOut: Long = 0,
+    val probeUpBytesPerSec: Long = 0,
+    val probeDownBytesPerSec: Long = 0,
+    val probing: Boolean = false,
+    val priority: Int = 0,
+)
+
 /** Live numbers for the home screen; zero while idle. */
 data class TrafficStats(
     val upBytesPerSec: Long = 0,
@@ -44,10 +62,13 @@ data class TrafficStats(
     val totalDown: Long = 0,
     /** Carrier data currently goes through ("" when unknown); the first of [activeTransports]. */
     val activeTransport: String = "",
-    /** Every carrier data is spread over: several when they share the top priority. */
+    /** Every carrier data is spread over: several when they share the top priority or Aggregate mode is active. */
     val activeTransports: List<String> = emptyList(),
     /** Whether the core reports its status (sessions over IPC). */
     val live: Boolean = false,
+    val routingMode: TransportRoutingMode = TransportRoutingMode.BALANCER,
+    val selectedTransport: String = "",
+    val transports: List<TransportMetrics> = emptyList(),
 ) {
     /** The carriers to show, from a core that names them all or only the first. */
     val activeCarriers: List<String>

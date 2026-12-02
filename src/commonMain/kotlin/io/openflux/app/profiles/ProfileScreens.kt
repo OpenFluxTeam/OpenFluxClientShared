@@ -70,6 +70,7 @@ import io.openflux.desktop.model.NetworkKind
 import io.openflux.desktop.model.NodeTransports
 import io.openflux.desktop.model.PhpHosts
 import io.openflux.desktop.model.Profile
+import io.openflux.desktop.model.TransportRoutingMode
 import io.openflux.desktop.model.TransportType
 import io.openflux.desktop.model.ValueKind
 import io.openflux.desktop.model.editableNode
@@ -102,6 +103,7 @@ fun TransportType.blurb(): String = when (this) {
     TransportType.AVITO -> "Комнаты Avito Code, код выдаёт нода"
     TransportType.ONEME -> "Звонок в MAX, нужен токен MAX Web"
     TransportType.DIRECT -> "Прямое TCP-соединение с нодой"
+    TransportType.FLUXFAST -> "Прямое UDP-соединение с нодой (FluxFast)"
     TransportType.SCRIPT -> "JS-транспорт"
 }
 
@@ -168,6 +170,7 @@ fun ProfileScreen(dest: Dest.Profile) {
         }
         Section("Параметры") {
             ValueRow("Режим", p.editMode.label)
+            if (p.session) ValueRow("Выбор транспорта", p.routingMode.label)
             ValueRow("Шифрование", if (p.secret.isNotEmpty()) "AES-256-GCM" else "нет ключа")
             if (!p.session && !p.stream) ValueRow("Кодек", p.codec.label)
             ValueRow("Источник", p.source.label)
@@ -236,11 +239,16 @@ fun ProfileEditScreen(dest: Dest.ProfileEdit) {
                 Text(
                     when (d.editMode) {
                         EditMode.Classic -> "Один транспорт."
-                        EditMode.Session -> "Несколько транспортов, переключение по приоритету. Нода должна работать в режиме Session."
+                        EditMode.Session -> "Несколько транспортов с выбором, объединением или балансировкой. Нода должна работать в режиме Session."
                         EditMode.Stream -> "Нода на PHP-хостинге, без ключа. Проще создать через ＋ → «Без сервера»."
                     },
                     style = AppTheme.type.bodySmall, color = AppTheme.colors.textSecondary,
                 )
+                if (d.session) {
+                    Text("Режим транспортов", style = AppTheme.type.bodySmall, color = AppTheme.colors.textSecondary)
+                    Segmented(TransportRoutingMode.entries, d.routingMode, { mode -> m.edit { it.copy(routingMode = mode) } }, label = { it.label })
+                    Text(d.routingMode.description, style = AppTheme.type.bodySmall, color = AppTheme.colors.textSecondary)
+                }
             }
         }
         d.carriers.forEachIndexed { i, _ ->

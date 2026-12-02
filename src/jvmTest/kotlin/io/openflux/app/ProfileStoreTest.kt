@@ -14,8 +14,8 @@ class ProfileStoreTest {
         File(dir, "profiles.json").writeText(
             """
             [
-              {"id": "gone", "name": "Old UDP", "transport": "FLUXFAST", "value": "203.0.113.10:8446",
-               "secret": "k", "extras": [{"type": "FLUXFAST", "value": "203.0.113.11:8446", "priority": 110}]},
+              {"id": "gone", "name": "Old UDP", "transport": "REMOVED_TRANSPORT", "value": "203.0.113.10:8446",
+               "secret": "k", "extras": [{"type": "REMOVED_TRANSPORT", "value": "203.0.113.11:8446", "priority": 110}]},
               {"id": "ok", "name": "Yandex", "transport": "VYANDEX", "value": "https://docs.yandex.ru/edit/d/x"}
             ]
             """.trimIndent(),

@@ -12,6 +12,7 @@ import io.openflux.desktop.model.ConnectionState
 import io.openflux.desktop.model.Profile
 import io.openflux.desktop.model.SubStatus
 import io.openflux.desktop.model.SubscriptionState
+import io.openflux.desktop.model.TransportRoutingMode
 import io.openflux.desktop.model.isActive
 import io.openflux.desktop.model.managed
 import io.openflux.desktop.model.profile
@@ -84,6 +85,25 @@ class HomeModel(private val container: AppContainer) {
     }
 
     fun setSystemProxy(on: Boolean) = settings.update { it.copy(systemProxy = on) }
+
+    /** Updates the profile's transport routing mode and pushes it live to a running Session. */
+    fun setRoutingMode(profile: Profile, mode: TransportRoutingMode, selected: String = "") {
+        val nextSelected = when {
+            mode == TransportRoutingMode.MANUAL && selected.isNotBlank() -> selected
+            mode == TransportRoutingMode.MANUAL && profile.selectedTransport.isNotBlank() -> profile.selectedTransport
+            mode == TransportRoutingMode.MANUAL -> profile.sessionSpecs().firstOrNull()?.name.orEmpty()
+            else -> profile.selectedTransport
+        }
+        val updated = profile.copy(routingMode = mode, selectedTransport = nextSelected)
+        container.profiles.upsert(updated)
+        if (connection.state.value.isActive && connection.state.value.profile?.id == profile.id) {
+            connection.setRoutingMode(mode, nextSelected)
+        }
+    }
+
+    fun pingTransports(name: String = "") = connection.pingTransports(name)
+
+    fun speedTestTransport(name: String = "") = connection.speedTestTransport(name)
 
     /** The drawer's groups, in order, without empty ones. */
     fun groups(list: List<Profile>): List<Pair<String, List<Profile>>> = listOf(

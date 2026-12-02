@@ -1,6 +1,20 @@
 package io.openflux.desktop.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+
+/** How a Session profile selects among its active transports. */
+@Serializable
+enum class TransportRoutingMode(val cliName: String, val label: String, val description: String) {
+    @SerialName("manual") MANUAL("manual", "Вручную", "Вы сами выбираете транспорт для всего трафика"),
+    @SerialName("aggregate") AGGREGATE("aggregate", "Объединяющий", "Объединяет все активные транспорты и распределяет потоки по ним"),
+    @SerialName("balancer") BALANCER("balancer", "Балансер", "Автоматически выбирает лучший транспорт по пингу и скорости");
+
+    companion object {
+        fun fromCli(name: String): TransportRoutingMode =
+            entries.firstOrNull { it.cliName.equals(name, ignoreCase = true) } ?: BALANCER
+    }
+}
 
 /** Where a profile came from; shown in the list and details. */
 @Serializable
@@ -96,6 +110,10 @@ data class Profile(
     val stream: Boolean = false,
     /** Where this profile's node lives, to start it again; null when it was made without the wizard. */
     val phpNode: PhpNodeRef? = null,
+    /** How a Session profile picks among its carriers (manual / aggregate / balancer). */
+    val routingMode: TransportRoutingMode = TransportRoutingMode.BALANCER,
+    /** Pinned carrier session name when [routingMode] is [TransportRoutingMode.MANUAL]. */
+    val selectedTransport: String = "",
 ) {
     /** Every carrier of the profile, main first. */
     val carriers: List<ExtraTransport>
@@ -202,10 +220,11 @@ data class Profile(
         }
         require(transport.shareable) { "${transport.label} нельзя передать ссылкой: токен привязан к аккаунту" }
         val transports = carriers.filter { it.type.shareable }.map {
+            val isAddr = it.type == TransportType.DIRECT || it.type == TransportType.FLUXFAST
             ShareTransport(
                 type = it.type.cliName,
-                url = if (it.type == TransportType.DIRECT) "" else it.value.trim(),
-                dial = if (it.type == TransportType.DIRECT) it.value.trim() else "",
+                url = if (isAddr) "" else it.value.trim(),
+                dial = if (isAddr) it.value.trim() else "",
                 priority = it.priority,
             )
         }
@@ -273,8 +292,8 @@ data class Profile(
                 )
             }
             val sorted = config.transports.sortedByDescending { it.priority }
-            val main = sorted.firstOrNull { it.type != TransportType.DIRECT.cliName } ?: sorted.first()
-            fun value(t: ShareTransport) = if (t.type == TransportType.DIRECT.cliName) t.dial else t.url
+            val main = sorted.firstOrNull { it.type != TransportType.DIRECT.cliName && it.type != TransportType.FLUXFAST.cliName } ?: sorted.first()
+            fun value(t: ShareTransport) = if (t.type == TransportType.DIRECT.cliName || t.type == TransportType.FLUXFAST.cliName) t.dial else t.url
             fun type(t: ShareTransport) = TransportType.fromCli(t.type)
                 ?: throw IllegalArgumentException("Неизвестный транспорт ${t.type}")
             return Profile(

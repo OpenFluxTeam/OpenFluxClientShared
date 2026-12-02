@@ -23,6 +23,8 @@ import io.openflux.desktop.model.LogLevel
 import io.openflux.desktop.model.LogLine
 import io.openflux.desktop.model.Profile
 import io.openflux.desktop.model.TrafficStats
+import io.openflux.desktop.model.TransportMetrics
+import io.openflux.desktop.model.TransportRoutingMode
 import io.openflux.desktop.model.isActive
 import io.openflux.desktop.platform.WindowsSystemProxy
 import io.openflux.desktop.data.CookieStoreSeeder
@@ -197,6 +199,34 @@ class CoreConnectionService(
 
     override fun disconnect() {
         scope.launch { synchronized(lock) { run }?.let { stopRun(it, restart = false) } }
+    }
+
+    override fun setRoutingMode(mode: TransportRoutingMode, selected: String) {
+        val current = synchronized(lock) { run }?.ipc ?: return
+        scope.launch {
+            runCatching {
+                current.sendCommand("set_routing_mode", mapOf("mode" to mode.cliName, "selected" to selected))
+            }
+        }
+    }
+
+    override fun pingTransports(name: String) {
+        val current = synchronized(lock) { run }?.ipc ?: return
+        scope.launch {
+            runCatching {
+                if (name.isBlank()) current.sendCommand("ping_all")
+                else current.sendCommand("ping", mapOf("name" to name))
+            }
+        }
+    }
+
+    override fun speedTestTransport(name: String) {
+        val current = synchronized(lock) { run }?.ipc ?: return
+        scope.launch {
+            runCatching {
+                current.sendCommand("speed_test", if (name.isBlank()) emptyMap() else mapOf("name" to name))
+            }
+        }
     }
 
     private fun start(profile: Profile, mode: ConnectionMode?) {
@@ -410,7 +440,38 @@ class CoreConnectionService(
                             val up = if (lastAt == 0L) 0 else ((status.bytesOut - lastOut) / seconds).toLong().coerceAtLeast(0)
                             val down = if (lastAt == 0L) 0 else ((status.bytesIn - lastIn) / seconds).toLong().coerceAtLeast(0)
                             lastIn = status.bytesIn; lastOut = status.bytesOut; lastAt = now
-                            _traffic.value = TrafficStats(up, down, status.bytesOut, status.bytesIn, status.active, status.activeAll, live = true)
+                            val routing = if (status.routingMode.isNotBlank()) TransportRoutingMode.fromCli(status.routingMode)
+                            else run.profile.routingMode
+                            val transports = status.transports.map { t ->
+                                TransportMetrics(
+                                    name = t.name,
+                                    type = t.type,
+                                    connected = t.connected,
+                                    heard = t.heard,
+                                    active = t.active,
+                                    pingMs = t.pingMs,
+                                    rxBytesPerSec = t.rxBps,
+                                    txBytesPerSec = t.txBps,
+                                    bytesIn = t.bytesIn,
+                                    bytesOut = t.bytesOut,
+                                    probeUpBytesPerSec = t.probeUpBps,
+                                    probeDownBytesPerSec = t.probeDownBps,
+                                    probing = t.probing,
+                                    priority = t.priority,
+                                )
+                            }
+                            _traffic.value = TrafficStats(
+                                upBytesPerSec = up,
+                                downBytesPerSec = down,
+                                totalUp = status.bytesOut,
+                                totalDown = status.bytesIn,
+                                activeTransport = status.active,
+                                activeTransports = status.activeAll,
+                                live = true,
+                                routingMode = routing,
+                                selectedTransport = status.selected,
+                                transports = transports,
+                            )
                             // Classic profiles: the traffic only, the log tells the state.
                             if (run.settings.mode == ConnectionMode.Client && run.usesIpc) {
                                 if (status.connected) markConnected(run) else markReconnecting(run)

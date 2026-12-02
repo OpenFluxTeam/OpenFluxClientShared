@@ -27,6 +27,7 @@ import io.openflux.desktop.model.ScriptSource
 import io.openflux.desktop.model.Profile
 import io.openflux.desktop.model.ShareLinkCodec
 import io.openflux.desktop.model.TrafficStats
+import io.openflux.desktop.model.TransportRoutingMode
 import io.openflux.desktop.model.YandexDocument
 import io.openflux.app.platform.BrowserPage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,6 +148,15 @@ interface ConnectionService {
      */
     suspend fun pushAccountToExit(kind: AccountKind): Int =
         throw UnsupportedOperationException("Передать вход ноде здесь нельзя")
+
+    /** Changes the live Session's routing policy (manual / aggregate / balancer). */
+    fun setRoutingMode(mode: TransportRoutingMode, selected: String = "") {}
+
+    /** Triggers an immediate RTT ping probe for [name], or all transports when empty. */
+    fun pingTransports(name: String = "") {}
+
+    /** Runs an active upload+download bandwidth test for [name], or all transports when empty. */
+    fun speedTestTransport(name: String = "") {}
 
     /** Stops the core and undoes system changes; called once on app exit. */
     fun shutdown()

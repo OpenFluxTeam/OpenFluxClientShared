@@ -43,6 +43,32 @@ data class IpcCookiesOffer(
     val remote: Boolean = false,
 )
 
+/** Per-carrier telemetry inside [IpcStatus]. */
+@Serializable
+data class IpcTransportStatus(
+    val name: String,
+    val type: String = "",
+    val connected: Boolean = false,
+    val heard: Boolean = false,
+    val active: Boolean = false,
+    @SerialName("ping_ms") val pingMs: Long = -1,
+    @SerialName("rx_bps") val rxBps: Long = 0,
+    @SerialName("tx_bps") val txBps: Long = 0,
+    @SerialName("bytes_in") val bytesIn: Long = 0,
+    @SerialName("bytes_out") val bytesOut: Long = 0,
+    @SerialName("probe_up_bps") val probeUpBps: Long = 0,
+    @SerialName("probe_down_bps") val probeDownBps: Long = 0,
+    val probing: Boolean = false,
+    val priority: Int = 0,
+)
+
+/** Dynamic control command sent from the UI to the core (MsgCommand). */
+@Serializable
+data class IpcCommand(
+    val action: String,
+    val params: Map<String, String> = emptyMap(),
+)
+
 /** The core's once-a-second report (MsgStatus). */
 @Serializable
 data class IpcStatus(
@@ -54,6 +80,9 @@ data class IpcStatus(
     val active: String = "",
     /** Every carrier data is spread over (equal top priority); cores before it send only [active]. */
     @SerialName("active_all") val activeAll: List<String> = emptyList(),
+    @SerialName("routing_mode") val routingMode: String = "",
+    val selected: String = "",
+    val transports: List<IpcTransportStatus> = emptyList(),
 )
 
 sealed interface IpcMessage {
@@ -69,6 +98,7 @@ object IpcCodec {
     const val COOKIES_REQUEST = 1
     const val COOKIES_OFFER = 2
     const val STATUS = 3
+    const val COMMAND = 4
     private const val MAX_FRAME_BYTES = 1 shl 20
     val json = Json { ignoreUnknownKeys = true }
 
@@ -100,6 +130,9 @@ object IpcCodec {
 
     fun encodeOffer(offer: IpcCookiesOffer): ByteArray =
         encodeFrame(COOKIES_OFFER, json.encodeToString(IpcCookiesOffer.serializer(), offer))
+
+    fun encodeCommand(command: IpcCommand): ByteArray =
+        encodeFrame(COMMAND, json.encodeToString(IpcCommand.serializer(), command))
 }
 
 class CoreIpc private constructor(private val channel: SocketChannel) : AutoCloseable {
@@ -121,6 +154,12 @@ class CoreIpc private constructor(private val channel: SocketChannel) : AutoClos
     @Synchronized
     fun offerCookies(offer: IpcCookiesOffer) {
         output.write(IpcCodec.encodeOffer(offer))
+        output.flush()
+    }
+
+    @Synchronized
+    fun sendCommand(action: String, params: Map<String, String> = emptyMap()) {
+        output.write(IpcCodec.encodeCommand(IpcCommand(action, params)))
         output.flush()
     }
 

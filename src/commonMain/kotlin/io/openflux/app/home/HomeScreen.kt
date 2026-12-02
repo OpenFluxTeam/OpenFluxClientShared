@@ -246,6 +246,7 @@ private fun Main(m: HomeModel, chosen: Profile?, state: ConnectionState, onPick:
     }
     // A connection from the bot that the bot no longer serves: the way to a new one.
     if (chosen != null) buildExtras?.takeIf { platform.serviceInApp }?.GoneLinkBanner(chosen)
+    if (chosen != null && chosen.session && !exitMode) TransportPanel(m, chosen, state)
     if (chosen != null && !exitMode) Details(m, chosen, state)
 }
 
