@@ -25,7 +25,8 @@ class TransportRoutingTest {
     private val secret = "f".repeat(64)
 
     @Test
-    fun coreConfigEmitsRoutingModeAndFluxFast() {
+    fun coreConfigEmitsRoutingModeAndExcludesFluxFast() {
+        assertEquals(null, TransportType.fromCli("fluxfast"))
         val profile = Profile(
             id = "p1",
             name = "Multi",
@@ -34,21 +35,21 @@ class TransportRoutingTest {
             secret = secret,
             session = true,
             routingMode = TransportRoutingMode.AGGREGATE,
-            extras = listOf(ExtraTransport(TransportType.FLUXFAST, "203.0.113.10:8446", priority = 90)),
+            extras = listOf(ExtraTransport(TransportType.MAILRU, "https://cloud.mail.ru/public/demo/123", priority = 90)),
         )
         val conf = CoreConfig.build(profile, AppSettings(), paths).conf!!
         assertTrue("RoutingMode = aggregate" in conf, conf)
-        assertTrue("[Transport fluxfast]" in conf, conf)
-        assertTrue("Dial = 203.0.113.10:8446" in conf, conf)
+        assertTrue("[Transport mailru]" in conf, conf)
+        assertTrue("URL = https://cloud.mail.ru/public/demo/123" in conf, conf)
 
-        val manual = profile.copy(routingMode = TransportRoutingMode.MANUAL, selectedTransport = "fluxfast")
+        val manual = profile.copy(routingMode = TransportRoutingMode.MANUAL, selectedTransport = "mailru")
         val manualConf = CoreConfig.build(manual, AppSettings(), paths).conf!!
         assertTrue("RoutingMode = manual" in manualConf, manualConf)
-        assertTrue("SelectedTransport = fluxfast" in manualConf, manualConf)
+        assertTrue("SelectedTransport = mailru" in manualConf, manualConf)
 
         val exitConf = CoreConfig.build(profile, AppSettings(mode = ConnectionMode.Exit, exitDirectPort = 9001), paths).conf!!
         assertTrue("Listen = 0.0.0.0:9001" in exitConf, exitConf)
-        assertTrue("[Transport fluxfast]" in exitConf, exitConf)
+        assertTrue("[Transport mailru]" in exitConf, exitConf)
     }
 
     @Test
@@ -60,10 +61,10 @@ class TransportRoutingTest {
               "bytes_in": 4096,
               "bytes_out": 1024,
               "uptime_ms": 5000,
-              "active": "fluxfast",
-              "active_all": ["fluxfast"],
+              "active": "mailru",
+              "active_all": ["mailru"],
               "routing_mode": "balancer",
-              "selected": "fluxfast",
+              "selected": "mailru",
               "transports": [
                 {
                   "name": "direct",
@@ -79,8 +80,8 @@ class TransportRoutingTest {
                   "priority": 100
                 },
                 {
-                  "name": "fluxfast",
-                  "type": "fluxfast",
+                  "name": "mailru",
+                  "type": "mailru",
                   "connected": true,
                   "heard": true,
                   "active": true,
@@ -95,7 +96,7 @@ class TransportRoutingTest {
         val frame = IpcCodec.encodeFrame(IpcCodec.STATUS, statusJson)
         val msg = IpcCodec.readMessage(ByteArrayInputStream(frame)) as IpcMessage.Status
         assertEquals("balancer", msg.status.routingMode)
-        assertEquals("fluxfast", msg.status.selected)
+        assertEquals("mailru", msg.status.selected)
         assertEquals(2, msg.status.transports.size)
         assertEquals(19L, msg.status.transports[1].pingMs)
         assertEquals(2097152L, msg.status.transports[0].probeDownBps)
@@ -135,24 +136,24 @@ class TransportRoutingTest {
             value = "203.0.113.10:8445",
             secret = secret,
             session = true,
-            extras = listOf(ExtraTransport(TransportType.FLUXFAST, "203.0.113.10:8446")),
+            extras = listOf(ExtraTransport(TransportType.CUPSONLINE, "")),
         )
         c.profiles.upsert(p)
         base.state.value = ConnectionState.Connected(p, ConnectionMode.Client, 100L)
 
         val m = HomeModel(c)
-        m.setRoutingMode(p, TransportRoutingMode.MANUAL, "fluxfast")
+        m.setRoutingMode(p, TransportRoutingMode.MANUAL, "cupsonline")
         val saved = c.profiles.profiles.value.single()
         assertEquals(TransportRoutingMode.MANUAL, saved.routingMode)
-        assertEquals("fluxfast", saved.selectedTransport)
+        assertEquals("cupsonline", saved.selectedTransport)
         m.pingTransports("direct")
-        m.speedTestTransport("fluxfast")
+        m.speedTestTransport("cupsonline")
 
         assertEquals(
             listOf(
-                Triple("mode", TransportRoutingMode.MANUAL, "fluxfast"),
+                Triple("mode", TransportRoutingMode.MANUAL, "cupsonline"),
                 Triple("ping:direct", TransportRoutingMode.BALANCER, ""),
-                Triple("speed:fluxfast", TransportRoutingMode.BALANCER, ""),
+                Triple("speed:cupsonline", TransportRoutingMode.BALANCER, ""),
             ),
             calls,
         )

@@ -220,7 +220,7 @@ data class Profile(
         }
         require(transport.shareable) { "${transport.label} нельзя передать ссылкой: токен привязан к аккаунту" }
         val transports = carriers.filter { it.type.shareable }.map {
-            val isAddr = it.type == TransportType.DIRECT || it.type == TransportType.FLUXFAST
+            val isAddr = it.type == TransportType.DIRECT
             ShareTransport(
                 type = it.type.cliName,
                 url = if (isAddr) "" else it.value.trim(),
@@ -292,8 +292,8 @@ data class Profile(
                 )
             }
             val sorted = config.transports.sortedByDescending { it.priority }
-            val main = sorted.firstOrNull { it.type != TransportType.DIRECT.cliName && it.type != TransportType.FLUXFAST.cliName } ?: sorted.first()
-            fun value(t: ShareTransport) = if (t.type == TransportType.DIRECT.cliName || t.type == TransportType.FLUXFAST.cliName) t.dial else t.url
+            val main = sorted.firstOrNull { it.type != TransportType.DIRECT.cliName } ?: sorted.first()
+            fun value(t: ShareTransport) = if (t.type == TransportType.DIRECT.cliName) t.dial else t.url
             fun type(t: ShareTransport) = TransportType.fromCli(t.type)
                 ?: throw IllegalArgumentException("Неизвестный транспорт ${t.type}")
             return Profile(

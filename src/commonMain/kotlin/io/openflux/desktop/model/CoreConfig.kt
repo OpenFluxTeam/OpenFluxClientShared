@@ -100,9 +100,9 @@ object CoreConfig {
                 appendLine("SelectedTransport = ${confValue(profile.selectedTransport)}")
             }
             // The core refuses Telemost under its TUN: the rest of the profile still connects.
-            val specs = profile.sessionSpecs().filterNot { exit && (it.type == TransportType.DIRECT || it.type == TransportType.FLUXFAST) }
+            val specs = profile.sessionSpecs().filterNot { exit && it.type == TransportType.DIRECT }
                 .filterNot { !exit && settings.fullTunnel && it.type == TransportType.TELEMOST }
-            require(specs.isNotEmpty() || (exit && profile.carriers.any { it.type == TransportType.DIRECT || it.type == TransportType.FLUXFAST })) { TELEMOST_TUN }
+            require(specs.isNotEmpty() || (exit && profile.carriers.any { it.type == TransportType.DIRECT })) { TELEMOST_TUN }
             for (spec in specs) {
                 appendLine()
                 appendLine("[Transport ${spec.name}]")
@@ -131,7 +131,7 @@ object CoreConfig {
                     if (merged.isNotEmpty()) appendLine("Params = ${ScriptSettingsCodec.encode(merged)}")
                 }
             }
-            // The exit listens for direct/fluxfast only when the profile has it; its
+            // The exit listens for direct only when the profile has it; its
             // address there is what clients dial, the exit takes the port
             // from the settings.
             val direct = profile.carriers.firstOrNull { it.type == TransportType.DIRECT }
@@ -140,14 +140,6 @@ object CoreConfig {
                 appendLine("[Transport direct]")
                 appendLine("Type = direct")
                 appendLine("Priority = ${direct.priority}")
-                appendLine("Listen = 0.0.0.0:${settings.exitDirectPort}")
-            }
-            val fluxfast = profile.carriers.firstOrNull { it.type == TransportType.FLUXFAST }
-            if (exit && fluxfast != null) {
-                appendLine()
-                appendLine("[Transport fluxfast]")
-                appendLine("Type = fluxfast")
-                appendLine("Priority = ${fluxfast.priority}")
                 appendLine("Listen = 0.0.0.0:${settings.exitDirectPort}")
             }
         }

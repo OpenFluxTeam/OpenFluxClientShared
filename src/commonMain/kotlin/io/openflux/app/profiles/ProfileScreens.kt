@@ -103,7 +103,6 @@ fun TransportType.blurb(): String = when (this) {
     TransportType.AVITO -> "Комнаты Avito Code, код выдаёт нода"
     TransportType.ONEME -> "Звонок в MAX, нужен токен MAX Web"
     TransportType.DIRECT -> "Прямое TCP-соединение с нодой"
-    TransportType.FLUXFAST -> "Прямое UDP-соединение с нодой (FluxFast)"
     TransportType.SCRIPT -> "JS-транспорт"
 }
 
