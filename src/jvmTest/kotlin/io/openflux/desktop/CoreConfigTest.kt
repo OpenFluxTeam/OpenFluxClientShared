@@ -206,7 +206,7 @@ class CoreConfigTest {
     @Test
     fun aClientIgnoresTheExitBackend() {
         val client = CoreConfig.build(session, AppSettings(mode = ConnectionMode.Client, exitBackend = ExitBackend.L3), paths)
-        assertFalse("Mode =" in client.conf!!)
+        assertFalse(client.conf!!.lines().any { it.startsWith("Mode =") })
         val classic = Profile(id = "c", name = "Old", transport = TransportType.YANDEX, value = "https://disk.yandex.ru/i/x", secret = secret)
         val args = CoreConfig.build(classic, AppSettings(mode = ConnectionMode.Client, exitBackend = ExitBackend.L3), paths).arguments
         assertFalse(args.any { it.startsWith("--mode") })

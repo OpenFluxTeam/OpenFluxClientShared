@@ -102,7 +102,7 @@ object CoreConfig {
             // The core refuses Telemost under its TUN: the rest of the profile still connects.
             val specs = profile.sessionSpecs().filterNot { exit && (it.type == TransportType.DIRECT || it.type == TransportType.FLUXFAST) }
                 .filterNot { !exit && settings.fullTunnel && it.type == TransportType.TELEMOST }
-            require(specs.isNotEmpty()) { TELEMOST_TUN }
+            require(specs.isNotEmpty() || (exit && profile.carriers.any { it.type == TransportType.DIRECT || it.type == TransportType.FLUXFAST })) { TELEMOST_TUN }
             for (spec in specs) {
                 appendLine()
                 appendLine("[Transport ${spec.name}]")

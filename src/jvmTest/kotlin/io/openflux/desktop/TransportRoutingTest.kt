@@ -106,7 +106,7 @@ class TransportRoutingTest {
 
     @Test
     fun legacyProfileJsonDefaultsToBalancer() {
-        val json = """{"id":"old","name":"Legacy","transport":"VYANDEX","value":"https://docs.yandex.ru/edit/d/x"}"""
+        val json = """{"id":"old","name":"Legacy","transport":"vyandex","value":"https://docs.yandex.ru/edit/d/x"}"""
         val profile = Json { ignoreUnknownKeys = true }.decodeFromString(Profile.serializer(), json)
         assertEquals(TransportRoutingMode.BALANCER, profile.routingMode)
         assertEquals("", profile.selectedTransport)
