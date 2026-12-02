@@ -72,8 +72,8 @@ fun TransportPanel(m: HomeModel, profile: Profile, state: ConnectionState) {
         ) {
             Segmented(
                 options = TransportRoutingMode.entries,
-                value = activeMode,
-                onChange = { mode -> m.setRoutingMode(profile, mode) },
+                selected = activeMode,
+                onSelect = { mode -> m.setRoutingMode(profile, mode) },
                 label = { it.label },
             )
             Text(
