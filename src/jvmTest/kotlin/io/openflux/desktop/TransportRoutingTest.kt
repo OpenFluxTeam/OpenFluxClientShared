@@ -115,7 +115,8 @@ class TransportRoutingTest {
     @Test
     fun homeModelPersistsAndPushesLiveRoutingMode() {
         val calls = mutableListOf<Triple<String, TransportRoutingMode, String>>()
-        val conn = object : TestConnection() {
+        val base = TestConnection()
+        val conn = object : io.openflux.desktop.service.ConnectionService by base {
             override fun setRoutingMode(mode: TransportRoutingMode, selected: String) {
                 calls += Triple("mode", mode, selected)
             }
@@ -137,7 +138,7 @@ class TransportRoutingTest {
             extras = listOf(ExtraTransport(TransportType.FLUXFAST, "203.0.113.10:8446")),
         )
         c.profiles.upsert(p)
-        conn.state.value = ConnectionState.Connected(p, ConnectionMode.Client, 100L)
+        base.state.value = ConnectionState.Connected(p, ConnectionMode.Client, 100L)
 
         val m = HomeModel(c)
         m.setRoutingMode(p, TransportRoutingMode.MANUAL, "fluxfast")
