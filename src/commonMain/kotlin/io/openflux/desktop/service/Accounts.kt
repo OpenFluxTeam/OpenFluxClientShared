@@ -121,7 +121,7 @@ class Accounts(
         return try {
             makeDocument(doc, fileName, inDialog, session)
         } catch (e: AccountException) {
-            if (doc != DocumentKind.TelemostConference || !e.expired) throw e
+            if (!e.expired || doc !in listOf(DocumentKind.TelemostConference, DocumentKind.MailruDocument)) throw e
             makeDocument(doc, fileName, inDialog, signIn(kind, inDialog))
         }
     }
@@ -144,7 +144,9 @@ class Accounts(
                     markExpired(kind)
                     throw AccountException("Вход в ${kind.label} истёк — войдите заново", expired = true)
                 }
-                if (!browser.loading && url.startsWith(maker.readyUrl)) {
+                // Cloud can use its API once the DOM is interactive, even if
+                // page resources keep the WebView's load event pending.
+                if (url.startsWith(maker.readyUrl) && (!browser.loading || doc == DocumentKind.MailruDocument)) {
                     set(kind, AuthStatus.Busy("Создаю ${doc.label}: ${maker.place}…"))
                     val raw = runCatching { browser.evaluate(maker.script(fileName)) }.getOrNull()
                     val result = raw?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }

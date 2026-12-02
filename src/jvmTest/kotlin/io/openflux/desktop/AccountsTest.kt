@@ -108,6 +108,24 @@ class AccountsTest {
     }
 
     @Test
+    fun mailruCreatesLinkWhilePageResourcesAreLoading() = runTest {
+        val jar = mapOf("Mpop" to "1700000000:abc:ivan@mail.ru:", "sdcs" to "cloud-session")
+        val repo = MemoryAccounts().apply { save(AccountSession(AccountKind.Mailru, "ivan@mail.ru", jar, 1, 1)) }
+        val link = "https://cloud.mail.ru/public/Abc1/DeF234"
+        var evaluations = 0
+        val browser = FakeBrowser().apply {
+            onOpen = { loading = true }
+            script = {
+                evaluations++
+                if (evaluations == 1) """{"state":"waiting"}""" else """{"state":"done","url":"$link"}"""
+            }
+        }
+        assertEquals(link, testAccounts(this, repo, browser).createDocument(DocumentKind.MailruDocument, "test"))
+        assertEquals(2, evaluations)
+        assertEquals(MailruCloud.HOME to jar, browser.opened.single())
+    }
+
+    @Test
     fun boardIsMadeOnTheBoardsCabinet() = runTest {
         val login = mapOf("Session_id" to "s", "yandex_login" to "ivan")
         val repo = MemoryAccounts().apply { save(AccountSession(AccountKind.Yandex, "ivan", login, 1, 1)) }

@@ -17,15 +17,19 @@ object MailruCloud {
     /** A public Cloud link without query or trailing slash, null if it is not one. */
     fun clean(url: String): String? = url.trim().replace(Regex("[?#].*$"), "").trimEnd('/').takeIf(PUBLIC::matches)
 
-    /** Returns JSON: {"state": "waiting" | "done" | "fail", "url", "error"}. */
+    /** Returns JSON with a waiting, expired, done or fail state. */
     fun script(name: String): String = """
 (async () => {
   const out = (o) => JSON.stringify(o);
+  if (location.origin !== 'https://cloud.mail.ru' || document.readyState === 'loading') {
+    return out({state: 'waiting'});
+  }
   try {
     const t = await fetch('/api/v2/tokens/csrf', {method: 'POST', credentials: 'include'});
-    if (t.status === 403) return out({state: 'waiting'});
+    if (t.status === 401 || t.status === 403) return out({state: 'expired'});
+    if (!t.ok) throw new Error('получение доступа к Облаку: ' + t.status);
     const token = ((await t.json()).body || {}).token;
-    if (!token) return out({state: 'waiting'});
+    if (typeof token !== 'string' || !token) throw new Error('Облако не вернуло ключ запроса');
     const form = async (m, p) => {
       const r = await fetch('/api/v2/' + m, {method: 'POST', credentials: 'include',
         headers: {'X-CSRF-Token': token}, body: new URLSearchParams(Object.assign({token: token}, p))});
