@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 
 /**
  * Desktop scrollbars live in the desktop part of Compose; the platform
@@ -46,7 +48,10 @@ val LocalTouchUi = staticCompositionLocalOf { false }
  * Window-wide keyboard shortcuts. The window forwards its key events here
  * and the shell registers what the keys do.
  */
-class Shortcuts {
+class Shortcuts(private val useCommand: Boolean = false) {
+    fun matchesModifier(event: KeyEvent): Boolean =
+        if (useCommand) event.isMetaPressed && !event.isCtrlPressed else event.isCtrlPressed && !event.isMetaPressed
+
     private val handlers = mutableListOf<(KeyEvent) -> Boolean>()
 
     fun register(handler: (KeyEvent) -> Boolean): () -> Unit {

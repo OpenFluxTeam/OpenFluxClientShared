@@ -119,13 +119,22 @@ data class Profile(
             val where = if (index == 0) "Основной транспорт" else "Транспорт ${index + 1}"
             carrierProblem(carrier)?.let { add("$where: $it") }
         }
-        if (session && secret.length < MIN_SECRET) add("Для режима Session нужен ключ не короче $MIN_SECRET символов")
-        if (!session && secret.isNotEmpty() && secret.length < MIN_SECRET) add("Ключ должен быть не короче $MIN_SECRET символов")
-        if (!session && transport.sessionOnly) add("${transport.label} работает только в режиме Session")
+        secretProblem()?.let { add(it) }
+        transportModeProblem()?.let { add(it) }
     }
 
+    internal fun secretProblem(): String? = when {
+        stream -> null
+        session && secret.length < MIN_SECRET -> "Для режима Session нужен ключ не короче $MIN_SECRET символов"
+        !session && secret.isNotEmpty() && secret.length < MIN_SECRET -> "Ключ должен быть не короче $MIN_SECRET символов"
+        else -> null
+    }
+
+    internal fun transportModeProblem(): String? =
+        if (!stream && !session && transport.sessionOnly) "${transport.label} работает только в режиме Session" else null
+
     /** What keeps a stream-mode profile from connecting, null when nothing does. */
-    private fun streamProblem(): String? {
+    internal fun streamProblem(): String? {
         val v = value.trim()
         return when {
             session || secret.isNotEmpty() -> "В режиме без сервера нет ключа и режима Session"

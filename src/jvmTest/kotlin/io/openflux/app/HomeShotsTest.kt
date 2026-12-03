@@ -68,7 +68,7 @@ class HomeShotsTest {
                     androidx.compose.ui.Modifier.padding(16.dp),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
                 ) {
-                    ConnectionList(HomeModel(c), c.profiles.profiles.value, c.profiles.profiles.value.first(), onChosen = {})
+                    ConnectionList(HomeModel(c), c.profiles.profiles.value, c.profiles.profiles.value.first(), onClose = {})
                 }
             }
         }

@@ -216,6 +216,16 @@ interface PlatformServices {
     fun qrFromFile(path: String): String?
     /** A file the user picks (a path or, on Android, a content URI); null if they cancel. */
     suspend fun pickFile(title: String, extensions: List<String>): String?
+
+    /** Null means no selection, empty text means the selected file could not be read. */
+    suspend fun pickImportText(): String? =
+        pickFile("Файл с ключом или ссылкой", listOf("txt", "json", "conf", "openflux", "key"))
+            ?.let { readTextFile(it).orEmpty() }
+
+    /** Null means no selection, empty text means no QR was found in the selected image. */
+    suspend fun pickQrImage(): String? =
+        pickFile("QR-код", listOf("png", "jpg", "jpeg", "bmp", "gif"))
+            ?.let { qrFromFile(it).orEmpty() }
     /** Whether [scanQr] has a camera to use. */
     val cameraScanSupported: Boolean get() = false
     /** Text of a QR code the camera read; null if the user cancels. */

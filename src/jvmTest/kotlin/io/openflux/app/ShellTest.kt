@@ -2,7 +2,9 @@ package io.openflux.app
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -19,10 +21,14 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.openflux.app.shell.OpenFluxApp
+import io.openflux.app.shell.Shell
 import io.openflux.app.shell.WidthClass
 import io.openflux.app.shell.widthClassOf
 import io.openflux.app.platform.NoScrollbars
 import io.openflux.app.platform.Shortcuts
+import io.openflux.app.nav.AppNavigator
+import io.openflux.app.theme.AppTheme
+import io.openflux.desktop.service.LocalAppContainer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -34,6 +40,27 @@ class ShellTest {
         assertEquals(WidthClass.Compact, widthClassOf(800.dp))
         assertEquals(WidthClass.Medium, widthClassOf(1200.dp))
         assertEquals(WidthClass.Expanded, widthClassOf(1600.dp))
+    }
+
+    @Test
+    fun expandingTheRailDoesNotCloseTheDetailPane() = runComposeUiTest {
+        val width = mutableStateOf(990.dp)
+        val container = testContainer()
+        val navigator = AppNavigator()
+        setContent {
+            AppTheme(false, false) {
+                CompositionLocalProvider(LocalAppContainer provides container) {
+                    Box(Modifier.requiredSize(width.value, 640.dp)) {
+                        Shell(navigator, onAdd = {}) { wide -> Text(if (wide) "Две панели" else "Одна панель") }
+                    }
+                }
+            }
+        }
+        onNodeWithText("Одна панель").assertIsDisplayed()
+        runOnIdle { width.value = 1000.dp }
+        onNodeWithText("Одна панель").assertIsDisplayed()
+        runOnIdle { width.value = 1140.dp }
+        onNodeWithText("Две панели").assertIsDisplayed()
     }
 
     @Test
@@ -77,8 +104,8 @@ class ShellTest {
             }
         }
         val tab = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
-        // Every place is there and named for a screen reader, even where only the chosen one shows its label.
-        for (label in listOf("Главная", "Серверы", "Поделиться", "Настройки")) onNode(hasContentDescription(label) and tab).assertIsDisplayed()
-        onNode(hasText("Главная") and tab).assertIsDisplayed()
+        for (label in listOf("Главная", "Серверы", "Поделиться", "Настройки")) {
+            onNode(hasContentDescription(label) and hasText(label) and tab).assertIsDisplayed()
+        }
     }
 }

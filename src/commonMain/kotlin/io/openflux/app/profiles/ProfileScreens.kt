@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
@@ -23,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,9 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.KeyboardType
@@ -201,11 +205,27 @@ fun ProfileEditScreen(dest: Dest.ProfileEdit) {
     val m = rememberScreenModel { ProfileEditorModel(container, dest.id, it) }
     var leaveAsk by remember { mutableStateOf(false) }
     val d = m.draft
-    val save = {
+    val nameFocus = remember { FocusRequester() }
+    val secretFocus = remember { FocusRequester() }
+    var saveAttempt by remember { mutableStateOf(0) }
+    val carrierErrors = d.carriers.mapIndexed { index, carrier ->
+        if (d.stream) d.streamProblem() else Profile.carrierProblem(carrier) ?: d.transportModeProblem().takeIf { index == 0 }
+    }
+    val firstCarrierError = carrierErrors.indexOfFirst { it != null }
+    LaunchedEffect(saveAttempt) {
+        if (saveAttempt > 0 && m.showProblems) when {
+            d.name.isBlank() -> nameFocus.requestFocus()
+            firstCarrierError < 0 && d.secretProblem() != null -> secretFocus.requestFocus()
+            else -> Unit
+        }
+    }
+    val save: () -> Unit = {
         val saved = m.save()
         if (saved != null) {
             toaster.show(if (m.isNew) "Профиль добавлен" else "Профиль сохранён")
             navigator.replaceTop(Dest.Profile(saved.id))
+        } else if (m.showProblems) {
+            saveAttempt++
         }
     }
     val leave: () -> Unit = { if (m.hasUnsaved) leaveAsk = true else navigator.back() }
@@ -213,7 +233,7 @@ fun ProfileEditScreen(dest: Dest.ProfileEdit) {
     DisposableEffect(m, touch) {
         if (touch) return@DisposableEffect onDispose { }
         val off = shortcuts.register { e ->
-            if (e.type == KeyEventType.KeyDown && e.isCtrlPressed && e.key == Key.S) { save(); true }
+            if (e.type == KeyEventType.KeyDown && shortcuts.matchesModifier(e) && e.key == Key.S) { save(); true }
             else if (e.type == KeyEventType.KeyDown && e.key == Key.Escape) { leave(); true }
             else false
         }
@@ -228,8 +248,12 @@ fun ProfileEditScreen(dest: Dest.ProfileEdit) {
             buildExtras?.ManagedBanner(withLink = false)
             return@ScreenScaffold
         }
-        if (m.showProblems) m.problems.firstOrNull()?.let { Banner(it, Tone.Danger) }
-        Field(d.name, { v -> m.edit { it.copy(name = v) } }, "Название", placeholder = "Например, нода в Нидерландах")
+        Field(
+            d.name, { v -> m.edit { it.copy(name = v) } }, "Название",
+            modifier = Modifier.focusRequester(nameFocus),
+            placeholder = "Например, нода в Нидерландах",
+            error = "Укажите название".takeIf { m.showProblems && d.name.isBlank() },
+        )
         Section("Режим") {
             Column(Modifier.fillMaxWidth().padding(AppTheme.spacing.l), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
                 Segmented(EditMode.entries, d.editMode, m::setMode, label = { it.label })
@@ -244,11 +268,17 @@ fun ProfileEditScreen(dest: Dest.ProfileEdit) {
             }
         }
         d.carriers.forEachIndexed { i, _ ->
-            TransportBlock(m, i)
+            TransportBlock(
+                m, i, error = carrierErrors[i].takeIf { m.showProblems },
+                focusAttempt = saveAttempt, focusOnAttempt = d.name.isNotBlank() && firstCarrierError == i,
+            )
         }
         if (d.session) SecondaryButton("Добавить транспорт", m::addTransport, leading = Icons.Rounded.Add)
         if (!d.stream) {
-            SecretField(d.secret, { v -> m.edit { it.copy(secret = v.trim()) } }, "Ключ шифрования")
+            SecretField(
+                d.secret, { v -> m.edit { it.copy(secret = v.trim()) } }, "Ключ шифрования",
+                modifier = Modifier.focusRequester(secretFocus), error = d.secretProblem().takeIf { m.showProblems },
+            )
             TextAction("Сгенерировать ключ", m::newKey)
             when {
                 d.secret.isBlank() && !d.session -> Banner("Без ключа трафик виден владельцу площадки (Яндекс, Mail.ru). Задайте ключ, как на ноде.", Tone.Warning)
@@ -286,7 +316,7 @@ fun ProfileEditScreen(dest: Dest.ProfileEdit) {
 
 /** One transport of the draft: which, its value, and what helps fill it. */
 @Composable
-private fun TransportBlock(m: ProfileEditorModel, index: Int) {
+private fun TransportBlock(m: ProfileEditorModel, index: Int, error: String?, focusAttempt: Int, focusOnAttempt: Boolean) {
     val container = LocalAppContainer.current
     val navigator = LocalNavigator.current
     val settings by container.settings.settings.collectAsState()
@@ -297,7 +327,25 @@ private fun TransportBlock(m: ProfileEditorModel, index: Int) {
     val script = if (c.type == TransportType.SCRIPT) scripts.firstOrNull { it.id == c.scriptId } else null
     var pick by remember { mutableStateOf(false) }
     val android = container.platform.kind.isPhone
-    Section(if (!d.session) "Транспорт" else if (index == 0) "Основной транспорт" else "Транспорт ${index + 1}") {
+    val bringIntoView = remember { BringIntoViewRequester() }
+    val inputFocus = remember { FocusRequester() }
+    val uidFocus = remember { FocusRequester() }
+    val isTypeError = error != null && error == d.transportModeProblem()
+    val isUidError = error != null && c.type == TransportType.ONEME && c.value.isNotBlank() && c.uid.isBlank()
+    val isScriptError = error != null && c.type == TransportType.SCRIPT && c.scriptId.isBlank()
+    LaunchedEffect(focusAttempt) {
+        if (focusOnAttempt && focusAttempt > 0 && error != null) {
+            when {
+                isTypeError || isScriptError -> bringIntoView.bringIntoView()
+                isUidError -> uidFocus.requestFocus()
+                else -> inputFocus.requestFocus()
+            }
+        }
+    }
+    Section(
+        if (!d.session) "Транспорт" else if (index == 0) "Основной транспорт" else "Транспорт ${index + 1}",
+        modifier = Modifier.bringIntoViewRequester(bringIntoView),
+    ) {
         RowItem(
             script?.name ?: c.type.title,
             subtitle = if (c.type == TransportType.SCRIPT && script == null) "JS-транспорт выключен" else c.type.blurb(),
@@ -310,6 +358,7 @@ private fun TransportBlock(m: ProfileEditorModel, index: Int) {
             onClick = { pick = true },
         )
         Column(Modifier.fillMaxWidth().padding(AppTheme.spacing.l), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
+            if (isTypeError || isScriptError) Text(error.orEmpty(), style = AppTheme.type.bodySmall, color = AppTheme.colors.danger)
             if (c.type == TransportType.SCRIPT && !settings.experimental) {
                 Text(
                     buildExtras?.takeIf { LocalAppContainer.current.platform.scriptsInApp }?.experimentalOffNote
@@ -332,15 +381,16 @@ private fun TransportBlock(m: ProfileEditorModel, index: Int) {
                     c.type.kind == ValueKind.Address -> "Адрес ноды"
                     else -> "Токен MAX Web"
                 }
-                val error = if (c.value.isBlank()) null else when {
+                val liveError = if (c.value.isBlank()) null else when {
                     d.stream && c.type == TransportType.CUPSONLINE -> if (PhpHosts.cupsRoom(c.value) == null) "Нужен адрес комнаты: https://interview.cups.online/live-coding/?room=…" else null
                     d.stream && c.type == TransportType.MAILRU -> if (NodeTransports.cleanMailru(c.value) == null) "Нужна публичная ссылка Облака Mail.ru" else null
                     else -> Profile.carrierProblem(c)?.takeIf { c.type.kind != ValueKind.Token }
                 }
+                val valueError = error.takeUnless { isUidError || isTypeError || isScriptError } ?: liveError
                 if (c.type.kind == ValueKind.Token || param?.type == "secret") {
-                    SecretField(c.value, { v -> m.editTransport(index) { it.copy(value = v.trim()) } }, label, error = error)
+                    SecretField(c.value, { v -> m.editTransport(index) { it.copy(value = v.trim()) } }, label, Modifier.focusRequester(inputFocus), error = valueError)
                 } else {
-                    Field(c.value, { v -> m.editTransport(index) { it.copy(value = v.trim()) } }, label, placeholder = if (c.type == TransportType.SCRIPT) param?.type else c.type.valueHint, error = error, mono = true)
+                    Field(c.value, { v -> m.editTransport(index) { it.copy(value = v.trim()) } }, label, Modifier.focusRequester(inputFocus), placeholder = if (c.type == TransportType.SCRIPT) param?.type else c.type.valueHint, error = valueError, mono = true)
                 }
             }
             if (script != null && script.hasSettings) {
@@ -353,7 +403,10 @@ private fun TransportBlock(m: ProfileEditorModel, index: Int) {
                     }
                 })
             }
-            if (c.type == TransportType.ONEME) Field(c.uid, { v -> m.editTransport(index) { it.copy(uid = v.trim()) } }, "ID пользователя MAX", placeholder = "Число из адреса звонка")
+            if (c.type == TransportType.ONEME) Field(
+                c.uid, { v -> m.editTransport(index) { it.copy(uid = v.trim()) } }, "ID пользователя MAX",
+                Modifier.focusRequester(uidFocus), placeholder = "Число из адреса звонка", error = error.takeIf { isUidError },
+            )
             if (m.busyIndex == index) ProgressLine("Создаю…")
             else {
                 DocumentKind.of(c.type)?.let { kind ->

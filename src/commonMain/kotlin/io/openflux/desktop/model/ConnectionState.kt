@@ -8,7 +8,7 @@ sealed interface ConnectionState {
     data object Idle : ConnectionState
 
     /** The core is starting or has not reached the exit yet. */
-    data class Connecting(val profile: Profile, val mode: ConnectionMode, val since: Long) : ConnectionState
+    data class Connecting(val profile: Profile, val mode: ConnectionMode, val since: Long, val awaitingVpnPermission: Boolean = false) : ConnectionState
 
     /** A carrier reaches the exit (client) or the exit serves (exit mode). */
     data class Connected(val profile: Profile, val mode: ConnectionMode, val since: Long) : ConnectionState
@@ -18,7 +18,7 @@ sealed interface ConnectionState {
 
     data class Disconnecting(val profile: Profile) : ConnectionState
 
-    data class Failed(val profile: Profile?, val message: String) : ConnectionState
+    data class Failed(val profile: Profile?, val message: String, val vpnPermissionDenied: Boolean = false) : ConnectionState
 }
 
 val ConnectionState.profile: Profile?

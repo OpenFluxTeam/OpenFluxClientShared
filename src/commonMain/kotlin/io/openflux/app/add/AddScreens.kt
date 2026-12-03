@@ -80,7 +80,8 @@ fun AddKeyScreen(scan: Boolean = false) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.s), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
             SecondaryButton("Вставить", m::paste, leading = Icons.Rounded.ContentPaste)
             SecondaryButton("Файл", m::fromFile, leading = Icons.Rounded.Description)
-            SecondaryButton(if (platform.cameraScanSupported) "Сканировать QR" else "QR из картинки", m::fromQr, leading = Icons.Rounded.QrCodeScanner)
+            if (platform.cameraScanSupported) SecondaryButton("Сканировать QR", m::fromQr, leading = Icons.Rounded.QrCodeScanner)
+            SecondaryButton("QR из фото", m::fromQrImage, leading = Icons.Rounded.QrCodeScanner)
         }
         when (val r = m.result) {
             KeyResult.Empty -> Unit

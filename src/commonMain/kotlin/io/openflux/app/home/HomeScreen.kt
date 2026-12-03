@@ -1,14 +1,10 @@
 package io.openflux.app.home
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
@@ -54,18 +50,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import io.openflux.app.components.Banner
 import io.openflux.app.components.Brand
 import io.openflux.app.components.Chip
 import io.openflux.app.components.Collapsible
 import io.openflux.app.components.ConfirmDialog
-import io.openflux.app.components.ConnectButton
+import io.openflux.app.components.ConnectionMark
 import io.openflux.app.components.ConnectLook
 import androidx.compose.foundation.layout.height
 import io.openflux.app.components.Field
 import io.openflux.app.components.IconAction
 import io.openflux.app.components.LocalToaster
+import io.openflux.app.components.PrimaryButton
 import io.openflux.app.components.RowItem
 import io.openflux.app.components.Segmented
 import io.openflux.app.servers.ExitNodeBody
@@ -156,7 +158,7 @@ fun HomeRoot() {
     if (picker) {
         Sheet(onDismiss = { picker = false }, title = "Выбрать подключение") {
             Column(Modifier.padding(horizontal = AppTheme.spacing.l), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.m)) {
-                ConnectionList(m, profiles, chosen, onChosen = { picker = false })
+                ConnectionList(m, profiles, chosen, onClose = { picker = false })
             }
         }
     }
@@ -203,10 +205,22 @@ private fun Main(m: HomeModel, chosen: Profile?, state: ConnectionState, onPick:
         return
     }
 
-    val label = if (state.isActive) "Отключить" else "Подключить"
+    val label = when (state) {
+        is ConnectionState.Connecting -> if (state.awaitingVpnPermission) "Ожидаю разрешения VPN…" else "Отменить подключение"
+        is ConnectionState.Disconnecting -> "Отключается…"
+        else -> if (state.isActive) "Отключить" else "Подключить"
+    }
     SwitchBlock(state.look(), label, m::toggle, state.title(), state as? ConnectionState.Connected, state, under = modeSwitch)
+    val activeProfile = state.profile?.takeIf { state.isActive }
+    if (activeProfile != null && activeProfile.id != chosen?.id) {
+        Text(
+            if (state is ConnectionState.Connected) "Подключено через ${activeProfile.name}" else "Профиль подключения: ${activeProfile.name}",
+            style = AppTheme.type.body,
+            color = AppTheme.colors.text,
+        )
+    }
     if (chosen != null) {
-        Section("Подключение") {
+        Section(if (activeProfile != null && activeProfile.id != chosen.id) "Выбранный профиль" else "Подключение") {
             RowItem(
                 chosen.name,
                 subtitle = profileLine(chosen),
@@ -216,7 +230,7 @@ private fun Main(m: HomeModel, chosen: Profile?, state: ConnectionState, onPick:
             )
         }
     }
-    if (chosen != null && !exitMode && state.isActive && state.profile?.id != chosen.id) {
+    if (chosen != null && !exitMode && state.isActive && (state as? ConnectionState.Connecting)?.awaitingVpnPermission != true && state.profile?.id != chosen.id) {
         SecondaryButton("Переключиться на «${chosen.name}»", { m.switchTo(chosen) })
     }
     if (!exitMode && (platform.fullTunnelSupported || (platform.systemProxySupported && !settings.fullTunnel))) {
@@ -230,7 +244,13 @@ private fun Main(m: HomeModel, chosen: Profile?, state: ConnectionState, onPick:
         }
     }
     when (val b = m.banner(state, settings, chosen, status, subscription, now)) {
-        is HomeBanner.Failed -> Banner(b.message, Tone.Danger, action = "Повторить", onAction = m::toggle, secondAction = "Журнал", onSecondAction = { navigator.open(Dest.Logs) })
+        is HomeBanner.Failed -> Banner(
+            b.message, Tone.Danger,
+            action = if (b.vpnPermissionDenied) "Запросить разрешение снова" else "Повторить",
+            onAction = m::toggle,
+            secondAction = "Журнал",
+            onSecondAction = { navigator.open(Dest.Logs) },
+        )
         HomeBanner.NeedsAdmin -> Banner(
             "Для «Весь трафик» нужны права администратора", Tone.Warning, action = "Перезапустить",
             onAction = { if (!platform.restartElevated()) toaster.show("Не удалось перезапустить: разрешите запуск в окне Windows") },
@@ -262,28 +282,43 @@ fun SwitchBlock(
     title: String,
     connected: ConnectionState.Connected?,
     state: ConnectionState,
-    shortcut: String? = "Ctrl+Enter",
     speeds: Boolean = true,
     under: (@Composable () -> Unit)? = null,
 ) {
     val container = LocalAppContainer.current
     val platform = container.platform
     val traffic by container.connection.traffic.collectAsState()
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { ConnectButton(look, label, onClick = onClick, shortcut = shortcut) }
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs),
+    ) {
+        ConnectionMark(look)
+        PrimaryButton(
+            label,
+            onClick,
+            Modifier.semantics {
+                contentDescription = label
+                stateDescription = title
+            },
+            enabled = state !is ConnectionState.Disconnecting && (state as? ConnectionState.Connecting)?.awaitingVpnPermission != true,
+        )
+    }
     under?.invoke()
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
-        AnimatedContent(
+        Text(
             title,
-            transitionSpec = { (fadeIn(tween(220, 90)) + slideInVertically { it / 2 }) togetherWith fadeOut(tween(90)) },
-        ) { Text(it, style = AppTheme.type.title, color = AppTheme.colors.text, textAlign = TextAlign.Center) }
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = AppTheme.type.title, color = AppTheme.colors.text, textAlign = TextAlign.Center,
+        )
         AnimatedVisibility(connected != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             val since = connected?.since ?: 0L
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.s, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
                 // When it connected, not a ticking timer: nothing on Home changes by itself every second.
                 StatPill(Icons.Rounded.Schedule, "с " + Fmt.clock(since, platform.utcOffsetSeconds))
                 if (speeds || traffic.live) {
-                    StatPill(Icons.Rounded.ArrowDownward, Fmt.speed(traffic.downBytesPerSec))
-                    StatPill(Icons.Rounded.ArrowUpward, Fmt.speed(traffic.upBytesPerSec))
+                    StatPill(Icons.Rounded.ArrowDownward, Fmt.speed(traffic.downBytesPerSec), "Входящая скорость")
+                    StatPill(Icons.Rounded.ArrowUpward, Fmt.speed(traffic.upBytesPerSec), "Исходящая скорость")
                 }
             }
         }
@@ -349,7 +384,7 @@ private fun Details(m: HomeModel, p: Profile, state: ConnectionState) {
 
 /** A small tile of one fact under the switch: the time connected, the speed down or up. */
 @Composable
-private fun StatPill(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+private fun StatPill(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, label: String? = null) {
     val c = AppTheme.colors
     val shape = RoundedCornerShape(AppTheme.shapes.large)
     Row(
@@ -357,7 +392,7 @@ private fun StatPill(icon: androidx.compose.ui.graphics.vector.ImageVector, text
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = c.accentText, modifier = Modifier.size(16.dp))
+        Icon(icon, contentDescription = label, tint = c.accentText, modifier = Modifier.size(16.dp))
         Text(text, style = AppTheme.type.mono, color = c.text)
     }
 }
@@ -367,7 +402,7 @@ private fun profileIcon(p: Profile) = if (p.isOwnNode) Icons.Rounded.Dns else Ic
 
 /** Everything one can connect to, grouped (spec 6.1); the drawer's and the wide window's list. */
 @Composable
-fun ConnectionList(m: HomeModel, profiles: List<Profile>, chosen: Profile?, onChosen: () -> Unit) {
+fun ConnectionList(m: HomeModel, profiles: List<Profile>, chosen: Profile?, onClose: () -> Unit) {
     val container = LocalAppContainer.current
     val openAdd = LocalOpenAdd.current
     val navigator = LocalNavigator.current
@@ -383,15 +418,15 @@ fun ConnectionList(m: HomeModel, profiles: List<Profile>, chosen: Profile?, onCh
         Section(title) {
             if (title == SUBSCRIPTION_SOURCE_LABEL) buildExtras?.SubscriptionGroupRow()
             for (p in list) {
-                ProfileRow(p, selected = p.id == chosen?.id, dot = profileDot(state, p.id), touch = touch, onChoose = { m.choose(p); onChosen() })
+                ProfileRow(p, selected = p.id == chosen?.id, dot = profileDot(state, p.id), touch = touch, onChoose = { m.choose(p); onClose() }, onNavigate = onClose)
             }
         }
     }
-    SecondaryButton("Добавить", openAdd, Modifier.fillMaxWidth(), leading = Icons.Rounded.Add)
+    SecondaryButton("Добавить", { onClose(); openAdd() }, Modifier.fillMaxWidth(), leading = Icons.Rounded.Add)
 }
 
 @Composable
-private fun ProfileRow(p: Profile, selected: Boolean, dot: Status, touch: Boolean, onChoose: () -> Unit) {
+private fun ProfileRow(p: Profile, selected: Boolean, dot: Status, touch: Boolean, onChoose: () -> Unit, onNavigate: () -> Unit) {
     val container = LocalAppContainer.current
     val navigator = LocalNavigator.current
     val toaster = LocalToaster.current
@@ -410,7 +445,7 @@ private fun ProfileRow(p: Profile, selected: Boolean, dot: Status, touch: Boolea
             Box {
                 IconAction(Icons.Rounded.MoreVert, "Действия", { menu = true })
                 DropdownMenu(menu, { menu = false }) {
-                    fun go(d: Dest) { menu = false; navigator.open(d) }
+                    fun go(d: Dest) { menu = false; onNavigate(); navigator.open(d) }
                     DropdownMenuItem({ Text("Сведения") }, { go(Dest.Profile(p.id)) })
                     if (!p.managed) DropdownMenuItem({ Text("Изменить") }, { go(Dest.ProfileEdit(p.id)) })
                     if (actions.canShare(p)) DropdownMenuItem({ Text("Поделиться") }, { go(Dest.Give(p.id)) })
