@@ -2,9 +2,11 @@ package io.openflux.desktop
 
 import io.openflux.desktop.core.CoreBinary
 import io.openflux.desktop.data.FileAccountRepository
+import io.openflux.desktop.data.AppDirs
 import io.openflux.desktop.data.HttpSessionProbe
 import io.openflux.desktop.model.AccountKind
 import io.openflux.desktop.model.AppSettings
+import io.openflux.desktop.model.DocumentKind
 import io.openflux.desktop.node.CoreNodeWizard
 import io.openflux.desktop.service.Accounts
 import io.openflux.desktop.service.SettingsRepository
@@ -20,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 /**
  * Opens every service's sign-in page in the real built-in browser (the
@@ -27,6 +30,34 @@ import kotlin.test.Test
  * Accounts tab does; OPENFLUX_LIVE_BROWSER=1 runs it.
  */
 class BrowserLiveTest {
+    /** Creates fresh test resources with the saved sign-ins. No profile is changed. */
+    @Test
+    fun savedAccountsCreateEveryDocumentKind() = runBlocking {
+        if (System.getenv("OPENFLUX_LIVE_DOCUMENTS") != "1") return@runBlocking
+        val filter = System.getenv("OPENFLUX_LIVE_DOCUMENT_KIND")?.let(DocumentKind::valueOf)
+        val saved = FileAccountRepository(AppDirs.config).sessions.value
+        val repo = MemoryAccounts().apply { saved.values.forEach(::save) }
+        val browser = KcefAccountBrowser()
+        val accounts = Accounts(repo, browser, HttpSessionProbe(), System::currentTimeMillis, this)
+        val results = DocumentKind.entries.filter { filter == null || it == filter }.map { kind ->
+            val result = withTimeoutOrNull(140_000) {
+                runCatching {
+                    check(accounts.validSession(kind.account) != null) { "Нет сохранённого входа" }
+                    accounts.createDocument(kind, "openflux-check-${System.currentTimeMillis()}", inDialog = false)
+                }
+            }
+            val error = result?.exceptionOrNull()?.message
+            val status = when {
+                result == null -> "истекло время проверки"
+                result.isSuccess -> "ссылка получена"
+                else -> error.orEmpty()
+            }
+            println("$kind: $status")
+            kind to (result?.isSuccess == true)
+        }
+        assertTrue(results.all { it.second }, results.filterNot { it.second }.joinToString { it.first.name })
+    }
+
     @Test
     fun signInPagesLoad() = runBlocking {
         if (System.getenv("OPENFLUX_LIVE_BROWSER") != "1") return@runBlocking

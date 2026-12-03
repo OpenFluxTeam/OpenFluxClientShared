@@ -2,7 +2,6 @@ package io.openflux.app.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -53,8 +52,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Dns
@@ -79,7 +76,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
@@ -128,9 +124,6 @@ private val Section.icon: ImageVector
         Section.Settings -> Icons.Rounded.Settings
     }
 
-private val Section.shortcut: String
-    get() = "Ctrl+" + (Section.entries.indexOf(this) + 1)
-
 /**
  * The frame around the sections (spec 4.1): a bottom bar with ＋ in the middle on a phone, a side column with ＋
  * on top in a wider window; Ctrl+1…4, Ctrl+N and Ctrl+Enter on a keyboard. [content] gets whether there is room
@@ -156,9 +149,10 @@ fun Shell(navigator: AppNavigator, onAdd: () -> Unit, content: @Composable (wide
         } else {
             val rail = if (widthClass == WidthClass.Compact) RailCompact else RailFull
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                SideRail(navigator, onAdd, labels = widthClass != WidthClass.Compact, modifier = Modifier.width(rail).fillMaxHeight())
+                SideRail(navigator, onAdd, labels = rail == RailFull, modifier = Modifier.width(rail).fillMaxHeight())
                 Box(Modifier.width(1.dp).fillMaxHeight().background(AppTheme.colors.border))
-                Box(Modifier.weight(1f).fillMaxHeight()) { content(window - rail >= WideContent) }
+                // Reserve the full rail before opening two panes so expanding the rail cannot close one.
+                Box(Modifier.weight(1f).fillMaxHeight()) { content(window - RailFull - 1.dp >= WideContent) }
             }
         }
     }
@@ -171,7 +165,7 @@ private fun ShellShortcuts(navigator: AppNavigator, onAdd: () -> Unit, enabled: 
     DisposableEffect(navigator, enabled) {
         if (!enabled) return@DisposableEffect onDispose { }
         val unregister = shortcuts.register { event ->
-            if (event.type != KeyEventType.KeyDown || !event.isCtrlPressed) return@register false
+            if (event.type != KeyEventType.KeyDown || !shortcuts.matchesModifier(event)) return@register false
             val place = when (event.key) {
                 Key.One -> Section.Home
                 Key.Two -> Section.Servers
@@ -192,7 +186,9 @@ private fun ShellShortcuts(navigator: AppNavigator, onAdd: () -> Unit, enabled: 
 
 /** Ctrl+Enter, the tray, the quick-settings tile: disconnect, or connect the chosen profile (else the first). */
 fun toggleConnection(container: io.openflux.desktop.service.AppContainer) {
-    if (container.connection.state.value.isActive) stopConnection(container) else connectChosen(container)
+    val state = container.connection.state.value
+    if (state is ConnectionState.Disconnecting || (state as? ConnectionState.Connecting)?.awaitingVpnPermission == true) return
+    if (state.isActive) stopConnection(container) else connectChosen(container)
 }
 
 /** Connects the chosen profile (else the first) as a client: Ctrl+Enter, the tray, the tile, "Подключаться при запуске". */
@@ -235,19 +231,27 @@ private fun BottomBar(navigator: AppNavigator, onAdd: () -> Unit) {
             .drawBehind { drawLine(c.border, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
     ) {
-        // Too narrow for every label at this text size: only the chosen place keeps its label.
-        val allLabels = maxWidth / 5 >= 76.dp * LocalDensity.current.fontScale
+        val (left, right) = Section.entries.chunked(2).let { it[0] to it[1] }
+        val spacious = maxWidth / 5 >= 68.dp * LocalDensity.current.fontScale
         Row(Modifier.fillMaxWidth().padding(vertical = AppTheme.spacing.xs), verticalAlignment = Alignment.CenterVertically) {
-            val (left, right) = Section.entries.chunked(2).let { it[0] to it[1] }
-            for (s in left) BarItem(s, navigator, if (s == Section.Home) status else null, allLabels, Modifier.weight(1f))
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { AddButton(onAdd) }
-            for (s in right) BarItem(s, navigator, null, allLabels, Modifier.weight(1f))
+            if (spacious) {
+                for (s in left) BarItem(s, navigator, status.takeIf { s == Section.Home }, Modifier.weight(1f))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { AddButton(onAdd) }
+                for (s in right) BarItem(s, navigator, null, Modifier.weight(1f))
+            } else {
+                Column(Modifier.weight(1f)) {
+                    for (group in listOf(left, right)) Row(Modifier.fillMaxWidth()) {
+                        for (s in group) BarItem(s, navigator, status.takeIf { s == Section.Home }, Modifier.weight(1f))
+                    }
+                }
+                Box(Modifier.width(56.dp), contentAlignment = Alignment.Center) { AddButton(onAdd) }
+            }
         }
     }
 }
 
 @Composable
-private fun BarItem(section: Section, navigator: AppNavigator, status: Status?, label: Boolean, modifier: Modifier) {
+private fun BarItem(section: Section, navigator: AppNavigator, status: Status?, modifier: Modifier) {
     val c = AppTheme.colors
     val selected = navigator.section == section
     // The chosen place: a pill of the accent's wash grows behind its icon (2.x), the icon and label light up.
@@ -283,18 +287,12 @@ private fun BarItem(section: Section, navigator: AppNavigator, status: Status?, 
                 if (status != null) StatusDot(status, Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp))
             }
         }
-        if (label || selected) {
-            Spacer(Modifier.height(3.dp))
-            // The chosen place's label alone may still be long on a tiny screen: it wraps and shrinks rather than gets cut.
-            BasicText(
-                section.title,
-                style = AppTheme.type.caption.copy(color = labelColor, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
-                maxLines = 2,
-                softWrap = true,
-                overflow = TextOverflow.Ellipsis,
-                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = AppTheme.type.caption.fontSize, stepSize = 0.5.sp),
-            )
-        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            section.title,
+            style = AppTheme.type.caption.copy(color = labelColor, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
     }
 }
 
@@ -327,7 +325,7 @@ private fun SideRail(navigator: AppNavigator, onAdd: () -> Unit, labels: Boolean
     ) {
         RailBrand(labels)
         Spacer(Modifier.height(sp.l))
-        Hint("Добавить · Ctrl+N", enabled = !labels) {
+        Hint("Добавить", enabled = !labels) {
             if (labels) {
                 // ＋ is a tonal button here: the filled accent belongs to the chosen place below it.
                 val interaction = remember { MutableInteractionSource() }
@@ -379,7 +377,7 @@ private fun RailItem(s: Section, navigator: AppNavigator, labels: Boolean, statu
     val wash by animateColorAsState(if (hovered && !selected) c.surfaceHigh else c.surfaceHigh.copy(alpha = 0f))
     val tint by animateColorAsState(if (selected) c.onAccent else c.textSecondary)
     val textColor by animateColorAsState(if (selected) c.onAccent else c.text)
-    Hint("${s.title} · ${s.shortcut}", enabled = true) {
+    Hint(s.title, enabled = !labels) {
         Row(
             Modifier.fillMaxWidth().height(RailItemHeight).pressScale(interaction, pressed = 0.97f)
                 .clip(RoundedCornerShape(AppTheme.shapes.medium)).background(wash)
@@ -396,9 +394,6 @@ private fun RailItem(s: Section, navigator: AppNavigator, labels: Boolean, statu
             if (labels) {
                 Spacer(Modifier.width(sp.m))
                 Text(s.title, Modifier.weight(1f), style = AppTheme.type.body.copy(fontWeight = FontWeight.SemiBold), color = textColor, maxLines = 1)
-                AnimatedVisibility(hovered && !selected, enter = fadeIn(), exit = fadeOut()) {
-                    Text(s.shortcut, style = AppTheme.type.caption, color = c.textMuted, maxLines = 1)
-                }
             }
         }
     }

@@ -5,26 +5,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.PlainTooltip
-import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -34,14 +18,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.openflux.app.theme.AppTheme
-import io.openflux.app.theme.pressScale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -49,35 +28,9 @@ import kotlin.math.sin
 /** What the big button shows. */
 enum class ConnectLook { Off, Busy, On, Error }
 
-/**
- * Home's button, drawn as the OpenFlux mark in thin lines of one colour. Off it is a round power button.
- * Connecting, its ring takes the accent and a second ring shows round it. Connected, the circle fills and draws in
- * to the mark's core, and its eight rays reach out to the mark's devices: four monitors up, down, left and right,
- * four phones on the diagonals. A failure turns the ring red.
- *
- * It moves only on its way from one state to another: standing in any state it draws nothing new, so the window is
- * not redrawn for it at all. [label] names what pressing it does, [shortcut] is shown beside it on a pointer screen.
- */
+/** The OpenFlux mark illustrates the connection state. */
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
-fun ConnectButton(
-    look: ConnectLook,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    size: Dp = 264.dp,
-    shortcut: String? = null,
-) {
-    if (shortcut == null || AppTheme.touch) return Mark(look, label, onClick, modifier, size)
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-        tooltip = { PlainTooltip { Text("$label · $shortcut") } },
-        state = rememberTooltipState(),
-    ) { Mark(look, label, onClick, modifier, size) }
-}
-
-@Composable
-private fun Mark(look: ConnectLook, label: String, onClick: () -> Unit, modifier: Modifier, size: Dp) {
+fun ConnectionMark(look: ConnectLook, modifier: Modifier = Modifier, size: Dp = 96.dp) {
     val c = AppTheme.colors
     val on = look == ConnectLook.On
     // Each of these runs only while the state changes, then stands still.
@@ -100,33 +53,18 @@ private fun Mark(look: ConnectLook, label: String, onClick: () -> Unit, modifier
         },
         tween(400),
     )
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val hover by animateFloatAsState(if (hovered) 1f else 0f, tween(150))
-    val text = c.text
-
-    Box(modifier.size(size).pressScale(interaction), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(size)) {
-            // The mark's own measures (its devices 113 from the middle), scaled to the button.
-            val k = this.size.minDimension / 2 / 160f
-            val center = Offset(this.size.width / 2, this.size.height / 2)
-            val width = 3f * k
-            // A big power button while off; the mark's core once the devices are out.
-            val radius = lerp(54f, 36f, spread) * k
-            val ring = if (look == ConnectLook.Off) lerp(line, text, hover * 0.6f) else line
-            if (spread > 0f) devices(center, k, spread, radius, line, width)
-            if (busy > 0f) drawCircle(line.copy(alpha = 0.35f * busy), radius + 9f * k, center, style = Stroke(width * 0.7f))
-            if (spread > 0f) drawCircle(line.copy(alpha = spread), radius, center)
-            drawCircle(ring, radius, center, style = Stroke(width))
-            power(center, radius * 0.4f, width * 1.4f, glyph)
-        }
-        // The core is the button.
-        Box(
-            Modifier.size(size * 0.42f).clip(CircleShape)
-                .hoverable(interaction)
-                .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = label },
-        )
+    Canvas(modifier.size(size)) {
+        // The mark's own measures (its devices 113 from the middle), scaled to the button.
+        val k = this.size.minDimension / 2 / 160f
+        val center = Offset(this.size.width / 2, this.size.height / 2)
+        val width = 3f * k
+        // A big power button while off; the mark's core once the devices are out.
+        val radius = lerp(54f, 36f, spread) * k
+        if (spread > 0f) devices(center, k, spread, radius, line, width)
+        if (busy > 0f) drawCircle(line.copy(alpha = 0.35f * busy), radius + 9f * k, center, style = Stroke(width * 0.7f))
+        if (spread > 0f) drawCircle(line.copy(alpha = spread), radius, center)
+        drawCircle(line, radius, center, style = Stroke(width))
+        power(center, radius * 0.4f, width * 1.4f, glyph)
     }
 }
 

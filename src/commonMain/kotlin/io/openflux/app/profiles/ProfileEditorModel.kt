@@ -49,6 +49,8 @@ class ProfileEditorModel(private val container: AppContainer, id: String?, priva
         private set
     var error by mutableStateOf<String?>(null)
         private set
+    var errorIndex by mutableStateOf<Int?>(null)
+        private set
 
     val problems: List<String> get() = draft.problems()
     val hasUnsaved: Boolean get() = !readOnly && draft != (saved ?: initial)
@@ -58,21 +60,26 @@ class ProfileEditorModel(private val container: AppContainer, id: String?, priva
         draft = transform(draft)
     }
 
-    fun setMode(mode: EditMode) = edit {
-        val transport = when {
-            mode == EditMode.Stream && it.transport !in PhpHosts.carriers -> TransportType.CUPSONLINE
-            mode != EditMode.Session && mode != EditMode.Stream && it.transport.sessionOnly -> TransportType.VYANDEX
-            else -> it.transport
+    fun setMode(mode: EditMode) {
+        if (busyIndex != null) return
+        error = null
+        errorIndex = null
+        edit {
+            val transport = when {
+                mode == EditMode.Stream && it.transport !in PhpHosts.carriers -> TransportType.CUPSONLINE
+                mode != EditMode.Session && mode != EditMode.Stream && it.transport.sessionOnly -> TransportType.VYANDEX
+                else -> it.transport
+            }
+            it.copy(
+                session = mode == EditMode.Session,
+                stream = mode == EditMode.Stream,
+                transport = transport,
+                // A node on a hosting has no key: nothing of it may linger from the other modes.
+                secret = if (mode == EditMode.Stream) "" else it.secret,
+                context = if (mode == EditMode.Stream) "" else it.context,
+                extras = if (mode == EditMode.Session) it.extras else emptyList(),
+            )
         }
-        it.copy(
-            session = mode == EditMode.Session,
-            stream = mode == EditMode.Stream,
-            transport = transport,
-            // A node on a hosting has no key: nothing of it may linger from the other modes.
-            secret = if (mode == EditMode.Stream) "" else it.secret,
-            context = if (mode == EditMode.Stream) "" else it.context,
-            extras = if (mode == EditMode.Session) it.extras else emptyList(),
-        )
     }
 
     /** The carrier at [index] (0 the main one). */
@@ -87,9 +94,19 @@ class ProfileEditorModel(private val container: AppContainer, id: String?, priva
         }
     }
 
-    fun addTransport() = edit { it.copy(extras = it.extras + ExtraTransport(TransportType.DIRECT, priority = 110)) }
+    fun addTransport() {
+        if (busyIndex != null) return
+        edit { it.copy(extras = it.extras + ExtraTransport(TransportType.DIRECT, priority = 110)) }
+    }
 
-    fun removeTransport(index: Int) = edit { p -> p.copy(extras = p.extras.filterIndexed { i, _ -> i != index - 1 }) }
+    fun removeTransport(index: Int) {
+        if (busyIndex != null) return
+        errorIndex?.let { failed ->
+            if (failed == index) { error = null; errorIndex = null }
+            else if (failed > index) errorIndex = failed - 1
+        }
+        edit { p -> p.copy(extras = p.extras.filterIndexed { i, _ -> i != index - 1 }) }
+    }
 
     fun newKey() = edit { it.copy(secret = container.platform.newSecret()) }
 
@@ -116,7 +133,7 @@ class ProfileEditorModel(private val container: AppContainer, id: String?, priva
 
     /** Saves when the profile can connect and returns it; otherwise shows what is missing. */
     fun save(): Profile? {
-        if (readOnly) return null
+        if (readOnly || busyIndex != null) return null
         val d = draft.copy(name = draft.name.trim())
         if (d.problems().isNotEmpty()) {
             showProblems = true
@@ -134,12 +151,14 @@ class ProfileEditorModel(private val container: AppContainer, id: String?, priva
         if (busyIndex != null) return
         busyIndex = index
         error = null
+        errorIndex = null
         scope.launch {
             try {
                 block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                errorIndex = index
                 error = e.message ?: failure
             } finally {
                 busyIndex = null

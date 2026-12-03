@@ -139,6 +139,22 @@ class AccountsTest {
     }
 
     @Test
+    fun boardOpensItsOwnSignInWithoutExpiringTheSharedYandexAccount() = runTest {
+        val repo = MemoryAccounts().apply { save(AccountSession(AccountKind.Yandex, "ivan", login, 1, 1)) }
+        val link = "https://boards.yandex.ru/whiteboard/?hash=820d6571111dffeb9e85de65ccfc880a"
+        val browser = FakeBrowser().apply {
+            onLoad = { url = YandexBoards.CABINET }
+            script = {
+                if (loaded.isEmpty()) """{"state":"sign-in"}""" else """{"state":"done","url":"$link"}"""
+            }
+        }
+        val accounts = testAccounts(this, repo, browser)
+        assertEquals(link, accounts.createDocument(DocumentKind.YandexBoard, "board"))
+        assertEquals(listOf(YandexBoards.SIGN_IN), browser.loaded)
+        assertEquals(login, accounts.validSession(AccountKind.Yandex)?.cookies)
+    }
+
+    @Test
     fun mailruDocumentIsPublicCloudLink() = runTest {
         val repo = MemoryAccounts().apply {
             save(AccountSession(AccountKind.Mailru, "ivan@mail.ru", mapOf("Mpop" to "a:b:ivan@mail.ru:", "sdcs" to "x"), 1, 1))
@@ -150,6 +166,44 @@ class AccountsTest {
         val url = testAccounts(this, repo, browser).createDocument(AccountKind.Mailru, "doc")
         assertEquals("https://cloud.mail.ru/public/n2CE/cKhGUVKw1", url)
         assertEquals(MailruCloud.HOME, browser.opened.single().first)
+    }
+
+    @Test
+    fun mailruDocumentReturnsToCloudOriginAfterNewInterfaceRedirect() = runTest {
+        val jar = mapOf("Mpop" to "a:b:ivan@mail.ru:", "sdcs" to "x")
+        val repo = MemoryAccounts().apply { save(AccountSession(AccountKind.Mailru, "ivan@mail.ru", jar, 1, 1)) }
+        val link = "https://cloud.mail.ru/public/Abc1/DeF234"
+        val browser = FakeBrowser().apply {
+            onOpen = { url = "https://app.mail.ru/disk/home?%2Fhome="; loading = true }
+            script = {
+                assertEquals("https://cloud.mail.ru/robots.txt", url)
+                assertEquals(jar, this.jar)
+                """{"state":"done","url":"$link"}"""
+            }
+        }
+        val accounts = Accounts(repo, browser, FakeProbe(ProbeResult.SignedIn), { 1_000_000L + testScheduler.currentTime }, this)
+
+        assertEquals(link, accounts.createDocument(DocumentKind.MailruDocument, "doc"))
+        assertEquals(listOf("https://cloud.mail.ru/robots.txt"), browser.loaded)
+    }
+
+    @Test
+    fun yandexGeneratorsCanRunWhilePageResourcesAreStillLoading() = runTest {
+        val links = mapOf(
+            DocumentKind.YandexDocument to "https://docs.yandex.ru/edit/d/AAAAAAAAAAAAAAAAAAAA",
+            DocumentKind.YandexBoard to "https://boards.yandex.ru/whiteboard/?hash=820d6571111dffeb9e85de65ccfc880a",
+            DocumentKind.TelemostConference to "https://telemost.yandex.ru/j/88936358186517",
+        )
+        for ((kind, link) in links) {
+            val repo = MemoryAccounts().apply { save(AccountSession(AccountKind.Yandex, "ivan", login, 1, 1)) }
+            val browser = FakeBrowser().apply {
+                onOpen = { loading = true }
+                script = { """{"state":"done","url":"$link"}""" }
+            }
+            val accounts = Accounts(repo, browser, FakeProbe(ProbeResult.SignedIn), { 1_000_000L + testScheduler.currentTime }, this)
+
+            assertEquals(link, accounts.createDocument(kind, "test"), kind.name)
+        }
     }
 
     @Test

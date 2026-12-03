@@ -35,6 +35,9 @@ import io.openflux.app.components.ScreenScaffold
 import io.openflux.app.components.ShareLinkActions
 import io.openflux.app.components.Section
 import io.openflux.app.components.Sheet
+import io.openflux.app.home.ConnectionList
+import io.openflux.app.home.HomeModel
+import io.openflux.app.home.profileLine
 import io.openflux.app.components.Status
 import io.openflux.app.components.Tone
 import io.openflux.app.components.ValueRow
@@ -135,8 +138,6 @@ fun ExitNodeBody(underButton: (@Composable () -> Unit)? = null) {
         title = title,
         connected = (state as? ConnectionState.Connected)?.takeIf { exit },
         state = state,
-        // Ctrl+Enter stops a running node and never starts one.
-        shortcut = if (exit) "Ctrl+Enter" else null,
         speeds = false,
         under = underButton,
     )
@@ -154,7 +155,7 @@ fun ExitNodeBody(underButton: (@Composable () -> Unit)? = null) {
         Section("Что раздавать") {
             RowItem(
                 chosen.name,
-                subtitle = chosen.transport.title,
+                subtitle = profileLine(chosen),
                 leading = { IconBubble(Icons.Rounded.Dns, status = if (exit) profileDot(state, chosen.id) else Status.Off) },
                 trailing = if (pick) ({ Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = AppTheme.colors.textSecondary) }) else null,
                 onClick = if (pick) ({ picker = true }) else null,
@@ -213,16 +214,8 @@ fun ExitNodeBody(underButton: (@Composable () -> Unit)? = null) {
     if (picker) {
         Sheet(onDismiss = { picker = false }, title = "Что раздавать") {
             Column(Modifier.padding(horizontal = AppTheme.spacing.l), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.m)) {
-                Section(null) {
-                    for (p in choices) {
-                        RowItem(
-                            p.name, subtitle = p.transport.title,
-                            leading = { IconBubble(Icons.Rounded.Dns) },
-                            selected = p.id == chosen?.id,
-                            onClick = { container.settings.update { it.copy(selectedProfileId = p.id) }; picker = false },
-                        )
-                    }
-                }
+                val home = remember(container) { HomeModel(container) }
+                ConnectionList(home, choices, chosen, onClose = { picker = false })
             }
         }
     }

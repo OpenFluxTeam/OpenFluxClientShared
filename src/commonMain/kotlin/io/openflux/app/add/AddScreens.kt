@@ -78,7 +78,7 @@ fun AddKeyScreen(scan: Boolean = false) {
             if (r is KeyResult.Profile) {
                 Column(Modifier.fillMaxWidth().padding(AppTheme.spacing.page), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
                     if (existing == null) {
-                        PrimaryButton("Добавить и подключиться", { m.add(connect = true)?.let(navigator::replaceTop) }, Modifier.fillMaxWidth())
+                        PrimaryButton("Добавить и подключиться", { if (m.add(connect = true) != null) navigator.open(Dest.Home) }, Modifier.fillMaxWidth())
                         SecondaryButton("Только добавить", { m.add()?.let(navigator::replaceTop) }, Modifier.fillMaxWidth())
                     } else {
                         PrimaryButton("Открыть профиль", { navigator.replaceTop(Dest.Profile(existing.id)) }, Modifier.fillMaxWidth())
@@ -104,7 +104,8 @@ fun AddKeyScreen(scan: Boolean = false) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.s), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.s)) {
             SecondaryButton("Вставить", m::paste, leading = Icons.Rounded.ContentPaste)
             SecondaryButton("Файл", m::fromFile, leading = Icons.Rounded.Description)
-            SecondaryButton(if (platform.cameraScanSupported) "Сканировать QR" else "QR из картинки", m::fromQr, leading = Icons.Rounded.QrCodeScanner)
+            if (platform.cameraScanSupported) SecondaryButton("Сканировать QR", m::fromQr, leading = Icons.Rounded.QrCodeScanner)
+            SecondaryButton("QR из картинки", m::fromQrImage, leading = Icons.Rounded.QrCodeScanner)
         }
         when (val r = m.result) {
             KeyResult.Empty -> Unit

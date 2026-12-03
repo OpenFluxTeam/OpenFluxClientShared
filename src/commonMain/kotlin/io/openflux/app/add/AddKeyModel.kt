@@ -12,6 +12,7 @@ import io.openflux.desktop.model.ShareConfig
 import io.openflux.desktop.model.ShareLinkCodec
 import io.openflux.desktop.model.SubStatus
 import io.openflux.desktop.model.SubscriptionInvite
+import io.openflux.desktop.service.PlatformKind
 import io.openflux.desktop.service.AppContainer
 import io.openflux.desktop.service.KeyPreview
 import io.openflux.desktop.model.SubscriptionException
@@ -151,26 +152,28 @@ class AddKeyModel(private val container: AppContainer, private val scope: Corout
 
     fun fromFile() {
         scope.launch {
-            val path = container.platform.pickFile("Файл с ключом или ссылкой", listOf("txt", "json", "conf", "openflux", "key")) ?: return@launch
-            val t = container.platform.readTextFile(path)?.trim()
-            if (t.isNullOrEmpty()) result = KeyResult.Invalid("Файл пустой или слишком большой") else onText(t)
+            val t = container.platform.pickImportText()?.trim() ?: return@launch
+            if (t.isEmpty()) result = KeyResult.Invalid("Не удалось прочитать файл, либо он пустой или слишком большой") else onText(t)
         }
     }
 
-    /** A QR code: the camera where there is one, else a picture file, else the clipboard's picture. */
-    fun fromQr() {
+    fun fromQr() = readQr { container.platform.scanQr() }
+
+    fun fromQrImage() = readQr {
         val platform = container.platform
+        platform.pickQrImage() ?: if (platform.kind == PlatformKind.Desktop && platform.clipboardImageSupported) platform.qrFromClipboardImage() else null
+    }
+
+    private fun readQr(read: suspend () -> String?) {
         scope.launch {
-            val t = try {
-                if (platform.cameraScanSupported) platform.scanQr()
-                else platform.pickFile("QR-код", listOf("png", "jpg", "jpeg", "bmp", "gif"))?.let(platform::qrFromFile)
-                    ?: if (platform.clipboardImageSupported) platform.qrFromClipboardImage() else null
+            val text = try {
+                read()?.trim() ?: return@launch
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                null
+                ""
             }
-            if (t.isNullOrBlank()) result = KeyResult.Invalid("QR-код не найден") else onText(t.trim(), ProfileSource.Qr)
+            if (text.isEmpty()) result = KeyResult.Invalid("QR-код не найден") else onText(text, ProfileSource.Qr)
         }
     }
 

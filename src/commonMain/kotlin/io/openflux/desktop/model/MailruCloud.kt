@@ -12,6 +12,10 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 object MailruCloud {
     const val HOME = "https://cloud.mail.ru/home"
+    internal const val APP_DISK = "https://app.mail.ru/disk/"
+    // The new disk shell redirects away from the origin of the document API.
+    // This stable, same-origin page lets the browser keep using the Cloud session.
+    internal const val API_PAGE = "https://cloud.mail.ru/robots.txt"
     private val PUBLIC = Regex("""^https://cloud\.mail\.ru/public/[A-Za-z0-9]{2,40}/[A-Za-z0-9]{2,40}$""")
 
     /** A public Cloud link without query or trailing slash, null if it is not one. */

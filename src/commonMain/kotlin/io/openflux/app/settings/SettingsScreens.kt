@@ -151,23 +151,25 @@ private fun ConnectionPage() {
     val container = LocalAppContainer.current
     val settings by container.settings.settings.collectAsState()
     val android = container.platform.kind.isPhone
-    var port by remember(settings.socksPort) { mutableStateOf(settings.socksPort.toString()) }
-    val parsed = port.toIntOrNull()
-    val valid = parsed != null && parsed in 1024..65534
-    Field(
-        port,
-        { v ->
-            port = v.filter(Char::isDigit).take(5)
-            port.toIntOrNull()?.takeIf { it in 1024..65534 }?.let { p -> container.settings.update { it.copy(socksPort = p) } }
-        },
-        "Порт SOCKS5", keyboardType = KeyboardType.Number, error = if (!valid) "Порт от 1024 до 65534" else null,
-    )
-    if (valid) {
-        Text(
-            if (android) "Прокси 127.0.0.1:$parsed работает, когда VPN выключен"
-            else "SOCKS5 127.0.0.1:$parsed, HTTP-прокси 127.0.0.1:${parsed!! + 1}",
-            style = AppTheme.type.bodySmall, color = AppTheme.colors.textSecondary,
+    if (container.platform.kind != PlatformKind.Ios) {
+        var port by remember(settings.socksPort) { mutableStateOf(settings.socksPort.toString()) }
+        val parsed = port.toIntOrNull()
+        val valid = parsed != null && parsed in 1024..65534
+        Field(
+            port,
+            { v ->
+                port = v.filter(Char::isDigit).take(5)
+                port.toIntOrNull()?.takeIf { it in 1024..65534 }?.let { p -> container.settings.update { it.copy(socksPort = p) } }
+            },
+            "Порт SOCKS5", keyboardType = KeyboardType.Number, error = if (!valid) "Порт от 1024 до 65534" else null,
         )
+        if (valid) {
+            Text(
+                if (android) "Прокси 127.0.0.1:$parsed работает, когда VPN выключен"
+                else "SOCKS5 127.0.0.1:$parsed, HTTP-прокси 127.0.0.1:${parsed!! + 1}",
+                style = AppTheme.type.bodySmall, color = AppTheme.colors.textSecondary,
+            )
+        }
     }
     NextConnectionNote()
     Section(null) {
@@ -182,6 +184,16 @@ private fun VpnPage() {
     val settings by container.settings.settings.collectAsState()
     val platform = container.platform
     val android = platform.kind.isPhone
+    if (platform.kind == PlatformKind.Ios) {
+        Section(null) {
+            ValueRow("Режим", "Системный VPN")
+            Text(
+                "OpenFlux направляет трафик IPv4 через ноду. При первом подключении iOS попросит добавить конфигурацию VPN.",
+                style = AppTheme.type.bodySmall, color = AppTheme.colors.textSecondary,
+            )
+        }
+        return
+    }
     fun reconnect() {
         val s = container.connection.state.value
         if (s.isActive) s.profile?.let { container.connection.connect(it) }
@@ -198,16 +210,13 @@ private fun VpnPage() {
     }
     if (android) {
         Section(null) {
-            // Each phone names only its own system: App Review rejects an iOS app that speaks of Android (2.3.10).
-            val ios = platform.kind == PlatformKind.Ios
             Toggle(
                 "VPN: весь трафик телефона", settings.fullTunnel, ::setFull,
-                subtitle = if (ios) "iOS попросит добавить конфигурацию VPN при первом подключении" else "Android спросит разрешение при первом подключении",
+                subtitle = "Android спросит разрешение при первом подключении",
             )
         }
         Text(
-            if (settings.fullTunnel && platform.kind == PlatformKind.Ios) "Весь трафик телефона идёт через ноду. VPN включается и выключается и здесь, и в Настройках iOS → VPN."
-            else if (settings.fullTunnel) "Чтобы при обрыве ничего не шло мимо, включите в настройках Android «Постоянный VPN» и «Блокировать подключения без VPN»."
+            if (settings.fullTunnel) "Чтобы при обрыве ничего не шло мимо, включите в настройках Android «Постоянный VPN» и «Блокировать подключения без VPN»."
             else "Без VPN работает только прокси SOCKS5 127.0.0.1:${settings.socksPort}: через ноду идут лишь приложения, где он указан.",
             style = AppTheme.type.bodySmall, color = AppTheme.colors.textSecondary,
         )

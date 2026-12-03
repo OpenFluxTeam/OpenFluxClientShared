@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import io.openflux.app.components.Banner
 import io.openflux.app.components.Collapsible
@@ -77,7 +78,15 @@ fun JournalScreen() {
     var menu by remember { mutableStateOf(false) }
     val shown = journalLines(all, filter, query)
     val list = rememberLazyListState()
-    LaunchedEffect(shown.size, settings.logAutoScroll) { if (settings.logAutoScroll && shown.isNotEmpty()) list.scrollToItem(shown.lastIndex) }
+    var following by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (scrolling, canScrollForward) ->
+            if (scrolling) following = !canScrollForward
+        }
+    }
+    LaunchedEffect(shown.lastOrNull(), following, settings.logAutoScroll) {
+        if (following && settings.logAutoScroll && shown.isNotEmpty()) list.requestScrollToItem(shown.lastIndex)
+    }
     ScreenScaffold(
         "Журнал",
         onBack = { navigator.back() },
@@ -114,8 +123,7 @@ fun JournalScreen() {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     SelectionContainer {
                         LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
-                            // No keys: the core and the wizards count their lines separately, so ids repeat.
-                            items(shown) { line ->
+                            items(shown, key = { "${it.time}:${it.id}" }) { line ->
                                 Text(
                                     if (settings.maskSensitive) Redact.apply(line.text) else line.text,
                                     style = AppTheme.type.mono,
@@ -132,6 +140,10 @@ fun JournalScreen() {
                     }
                     LocalScrollbars.current.Vertical(list, Modifier.align(androidx.compose.ui.Alignment.CenterEnd))
                 }
+                if (list.canScrollForward) TextAction("К новым строкам", {
+                    following = true
+                    list.requestScrollToItem(shown.lastIndex)
+                })
             }
         }
     }

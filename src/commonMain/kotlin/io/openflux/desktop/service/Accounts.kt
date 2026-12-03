@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -134,23 +135,52 @@ class Accounts(
         try {
             browser.open(kind, maker.startUrl, session.cookies) { set(kind, AuthStatus.Busy(it)) }
             val deadline = now() + maker.timeoutMs
+            var movedToCloudApi = false
+            var requestedBoardSignIn = false
             while (true) {
                 if (browser.closed) throw AccountException("Создание документа отменено", cancelled = true)
                 if (now() > deadline) {
                     throw AccountException("${maker.place} не открылся за ${maker.timeoutMs / 60_000} минуты")
                 }
                 val url = browser.url
+                if (doc == DocumentKind.YandexBoard && url.startsWith("https://passport.yandex.ru/")) {
+                    set(kind, AuthStatus.Busy("Подтвердите вход в Яндекс Доски"))
+                    delay(1000)
+                    continue
+                }
                 if (maker.signInPages.any { it in url }) {
                     markExpired(kind)
                     throw AccountException("Вход в ${kind.label} истёк — войдите заново", expired = true)
                 }
-                // Cloud can use its API once the DOM is interactive, even if
-                // page resources keep the WebView's load event pending.
-                if (url.startsWith(maker.readyUrl) && (!browser.loading || doc == DocumentKind.MailruDocument)) {
+                if (doc == DocumentKind.MailruDocument && url.startsWith(MailruCloud.APP_DISK) && !movedToCloudApi) {
+                    movedToCloudApi = true
+                    browser.load(MailruCloud.API_PAGE)
+                    delay(1000)
+                    continue
+                }
+                val onCloudApiPage = doc == DocumentKind.MailruDocument && url == MailruCloud.API_PAGE
+                // Each generator checks its own prerequisites; unrelated page assets can keep loading.
+                if (url.startsWith(maker.readyUrl) || onCloudApiPage) {
                     set(kind, AuthStatus.Busy("Создаю ${doc.label}: ${maker.place}…"))
-                    val raw = runCatching { browser.evaluate(maker.script(fileName)) }.getOrNull()
-                    val result = raw?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
-                    when (result?.get("state")?.jsonPrimitive?.content) {
+                    val raw = try {
+                        withTimeoutOrNull(45_000) { browser.evaluate(maker.script(fileName)) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (browser.closed) throw AccountException("Создание документа отменено", cancelled = true)
+                        if (browser.url != url) {
+                            delay(1000)
+                            continue
+                        }
+                        throw AccountException("${maker.place}: ${e.message ?: "страница не ответила"}")
+                    } ?: throw AccountException(
+                        if (browser.closed) "Создание документа отменено"
+                        else "${maker.place} не ответил на запрос создания. Проверьте, появился ли файл или встреча в сервисе.",
+                        cancelled = browser.closed,
+                    )
+                    val result = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
+                        ?: throw AccountException("${maker.place} вернул неожиданный ответ")
+                    when (result["state"]?.jsonPrimitive?.content) {
                         "done" -> {
                             val doc = result["url"]?.jsonPrimitive?.content?.let(maker.clean)
                                 ?: throw AccountException("${maker.place} вернул неожиданную ссылку")
@@ -166,10 +196,19 @@ class Accounts(
                             markExpired(kind)
                             throw AccountException("Вход в ${kind.label} истёк — войдите заново", expired = true)
                         }
+                        "sign-in" -> {
+                            if (doc != DocumentKind.YandexBoard || requestedBoardSignIn) {
+                                throw AccountException("Яндекс Доски не подтвердили вход. Войдите в Доски и повторите создание.")
+                            }
+                            requestedBoardSignIn = true
+                            set(kind, AuthStatus.Busy("Открываю вход в Яндекс Доски…"))
+                            browser.load(YandexBoards.SIGN_IN)
+                        }
                         "fail" -> throw AccountException(
                             "Не получилось создать ${doc.label}: " + (result["error"]?.jsonPrimitive?.content ?: "ошибка сервиса ${kind.label}"),
                         )
-                        else -> Unit // the page is still loading its data
+                        "waiting" -> Unit
+                        else -> throw AccountException("${maker.place} вернул неизвестное состояние создания")
                     }
                 }
                 delay(1000)

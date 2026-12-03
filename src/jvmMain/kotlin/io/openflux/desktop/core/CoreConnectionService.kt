@@ -95,8 +95,11 @@ class CoreConnectionService(
     private val captchaBrowser = CaptchaBrowser()
     override val captchaPage: StateFlow<BrowserPage?> = captchaBrowser.page
     private var pendingCaptcha: IpcCookiesRequest? = null
+    private var captchaOpenJob: Job? = null
     /** "Позже": checks for a Yandex page stay quiet until then (the other transports carry on); a new connection resets it. */
     @Volatile private var captchaSnoozedUntil = 0L
+    private val captchaSubmittedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val captchaAutoSubmittedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** One started core: its process, files and the settings it began with. */
     private class Run(
@@ -235,7 +238,12 @@ class CoreConnectionService(
         _exitAddress.value = ExitAddress.Unknown
         _traffic.value = TrafficStats()
         _captcha.value = null
+        pendingCaptcha = null
+        captchaOpenJob?.cancel()
+        captchaOpenJob = null
         captchaSnoozedUntil = 0
+        captchaSubmittedAt.clear()
+        captchaAutoSubmittedAt.clear()
         val files = mutableListOf<File>()
         try {
             val core = binary.resolve(current) ?: throw IllegalStateException(
@@ -653,10 +661,16 @@ class CoreConnectionService(
 
     // ---- captcha ----
 
+    private fun captchaKey(request: IpcCookiesRequest): String = "${request.transport}|${request.remote}"
+
     private fun onCaptchaRequest(request: IpcCookiesRequest) {
-        if (pendingCaptcha == request) return
+        if (pendingCaptcha != null) return
+        val now = System.currentTimeMillis()
         // A script's own setup page was asked for by the person; only a Yandex check is snoozed.
-        if (!request.isOwn && System.currentTimeMillis() < captchaSnoozedUntil) return
+        if (!request.isOwn) {
+            if (now < captchaSnoozedUntil) return
+            if (now - (captchaSubmittedAt[captchaKey(request)] ?: 0L) < CAPTCHA_SUBMIT_COOLDOWN_MS) return
+        }
         pendingCaptcha = request
         log(
             LogLevel.Warning,
@@ -675,7 +689,8 @@ class CoreConnectionService(
 
     override fun openCaptcha() {
         val request = pendingCaptcha ?: return
-        scope.launch {
+        captchaOpenJob?.cancel()
+        captchaOpenJob = scope.launch {
             _captcha.update { it?.copy(error = "", progress = "Открываю страницу проверки…") }
             val error = runCatching {
                 captchaBrowser.open(request) { step -> _captcha.update { it?.copy(progress = step) } }
@@ -684,8 +699,13 @@ class CoreConnectionService(
             // A script's own setup page submits itself (onSetupSubmission); only
             // a real check can pass silently and needs this nudge.
             if (error == null && !request.isOwn && captchaBrowser.awaitPassed() && pendingCaptcha == request) {
-                log(LogLevel.Info, "Страница Яндекса открылась без проверки, передаю cookies")
-                submitCaptcha()
+                val key = captchaKey(request)
+                val now = System.currentTimeMillis()
+                if (now - (captchaAutoSubmittedAt[key] ?: 0L) >= CAPTCHA_AUTO_SUBMIT_COOLDOWN_MS) {
+                    captchaAutoSubmittedAt[key] = now
+                    log(LogLevel.Info, "Страница Яндекса открылась без проверки, передаю cookies")
+                    submitCaptcha()
+                }
             }
         }
     }
@@ -726,6 +746,9 @@ class CoreConnectionService(
                 val ipc = synchronized(lock) { run }?.ipc ?: throw IllegalStateException("Ядро не на связи")
                 ipc.offerCookies(IpcCookiesOffer(request.transport, jar, remote = request.remote))
                 log(LogLevel.Success, "Проверка пройдена, cookies переданы ${if (request.remote) "ноде" else "ядру"}")
+                captchaSubmittedAt[captchaKey(request)] = System.currentTimeMillis()
+                captchaOpenJob?.cancel()
+                captchaOpenJob = null
                 pendingCaptcha = null
                 _captcha.value = null
                 captchaBrowser.close()
@@ -737,6 +760,8 @@ class CoreConnectionService(
 
     override fun dismissCaptcha() {
         if (pendingCaptcha?.isOwn == false) captchaSnoozedUntil = System.currentTimeMillis() + CAPTCHA_SNOOZE_MS
+        captchaOpenJob?.cancel()
+        captchaOpenJob = null
         pendingCaptcha = null
         _captcha.value = null
         captchaBrowser.close()
@@ -767,6 +792,8 @@ class CoreConnectionService(
     companion object {
         private const val MAX_LOG_LINES = 5000
         private const val CAPTCHA_SNOOZE_MS = 10 * 60_000L
+        private const val CAPTCHA_SUBMIT_COOLDOWN_MS = 60_000L
+        private const val CAPTCHA_AUTO_SUBMIT_COOLDOWN_MS = 10 * 60_000L
         /** How long the core has to open its IPC socket before the log takes over. */
         private const val IPC_WAIT_MS = 8000L
         /** How long a root core has to take its routes down after the stop file appears. */

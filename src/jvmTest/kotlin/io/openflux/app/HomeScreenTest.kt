@@ -2,6 +2,8 @@ package io.openflux.app
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -32,6 +34,45 @@ fun homeWorld(conn: ScriptedConnection = ScriptedConnection()): AppContainer {
 
 @OptIn(ExperimentalTestApi::class)
 class HomeScreenTest {
+    @Test
+    fun exitPickerOffersProfileActionsAndFiltersOutHosting() = runComposeUiTest {
+        val c = homeWorld()
+        setContent { OpenFluxApp(c, NoScrollbars, Shortcuts()) }
+        onNodeWithText("Выходная нода").performClick()
+        onNodeWithText("Амстердам").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Франкфурт")).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(onAllNodes(hasText("Хостинг · me.example")).fetchSemanticsNodes().isEmpty())
+        onAllNodes(hasContentDescription("Действия"))[0].performClick()
+        onNodeWithText("Изменить").assertIsDisplayed()
+        assertEquals(ConnectionState.Idle, c.connection.state.value)
+    }
+
+    @Test
+    fun theActiveProfileRemainsVisibleAfterSelectingAnother() = runComposeUiTest {
+        val conn = ScriptedConnection()
+        val c = homeWorld(conn)
+        setContent { OpenFluxApp(c, NoScrollbars, Shortcuts()) }
+        onNodeWithContentDescription("Подключить").performClick()
+        onAllNodes(hasText("Амстердам"))[0].performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasText("Франкфурт")).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Франкфурт").performClick()
+        onNodeWithText("Подключено через Амстердам").assertIsDisplayed()
+        onNodeWithText("Переключиться на «Франкфурт»").assertIsDisplayed()
+        assertEquals("a", (conn.state.value as ConnectionState.Connected).profile.id)
+    }
+
+    @Test
+    fun awaitingVpnPermissionDisablesTheConnectAction() = runComposeUiTest {
+        val conn = ScriptedConnection().apply {
+            onConnect = { p, mode -> ConnectionState.Connecting(p, mode ?: ConnectionMode.Client, 1L, awaitingVpnPermission = true) }
+        }
+        val c = homeWorld(conn)
+        setContent { OpenFluxApp(c, NoScrollbars, Shortcuts()) }
+        onNodeWithContentDescription("Подключить").performClick()
+        onNodeWithText("Разрешите VPN для подключения").assertIsDisplayed()
+        onNodeWithContentDescription("Ожидаю разрешения VPN…").assertIsNotEnabled()
+    }
+
     @Test
     fun theButtonConnectsTheChosenProfile() = runComposeUiTest {
         val conn = ScriptedConnection()

@@ -20,7 +20,7 @@ import io.openflux.desktop.service.AppContainer
 
 /** The one line Home shows when something needs the person (spec 6, item 4), most urgent first. */
 sealed interface HomeBanner {
-    data class Failed(val message: String) : HomeBanner
+    data class Failed(val message: String, val vpnPermissionDenied: Boolean = false) : HomeBanner
     data object NeedsAdmin : HomeBanner
     data class Account(val kind: AccountKind, val needsCheck: Boolean) : HomeBanner
     data class Subscription(val look: SubLook) : HomeBanner
@@ -131,7 +131,7 @@ class HomeModel(private val container: AppContainer) {
         nowMillis: Long,
     ): HomeBanner? {
         val platform = container.platform
-        if (state is ConnectionState.Failed) return HomeBanner.Failed(state.message)
+        if (state is ConnectionState.Failed) return HomeBanner.Failed(state.message, state.vpnPermissionDenied)
         if (settings.mode != ConnectionMode.Exit && settings.fullTunnel && platform.fullTunnelSupported && !platform.elevated && platform.fullTunnelPrompt == null) {
             return HomeBanner.NeedsAdmin
         }
@@ -152,7 +152,11 @@ class HomeModel(private val container: AppContainer) {
 /** The state in a few words: under the button on Home and in the Android notification. */
 fun statusLine(state: ConnectionState): String = when (state) {
     ConnectionState.Idle -> "Отключено"
-    is ConnectionState.Connecting -> if (state.mode == ConnectionMode.Exit) "Запуск ноды…" else "Подключаюсь…"
+    is ConnectionState.Connecting -> when {
+        state.awaitingVpnPermission -> "Разрешите VPN для подключения"
+        state.mode == ConnectionMode.Exit -> "Запуск ноды…"
+        else -> "Подключаюсь…"
+    }
     is ConnectionState.Connected -> if (state.mode == ConnectionMode.Exit) "Нода работает" else "Подключено"
     is ConnectionState.Reconnecting -> "Связь прервалась, восстанавливаю…"
     is ConnectionState.Disconnecting -> "Отключаюсь…"

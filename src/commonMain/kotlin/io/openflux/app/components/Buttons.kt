@@ -141,7 +141,7 @@ fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     ) { Text(text, style = AppTheme.type.title, textAlign = TextAlign.Center) }
 }
 
-/** An icon with a tooltip naming it (and its shortcut, when [description] carries one: "Добавить · Ctrl+N"). */
+/** An icon with a tooltip naming its action. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IconAction(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
